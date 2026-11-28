@@ -193,6 +193,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var popover: NSPopover?
     private var panel: PanelController?
     private var session: BoardSession?
+    private var endingExpandedInterface = false
+    private var anchorWasVisible = false
+    private var retractScheduled = false
+    private var panelSizeGeneration = 0
+    private var anchorObservers: [NSObjectProtocol] = []
+    private weak var watchedAnchor: NSWindow?
+    /// The click that dismisses a transient popover is delivered again as the
+    /// button action, or as a new expanded-interface session. Ignore shows briefly.
+    private var suppressShowUntil: TimeInterval = 0
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -201,6 +210,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         item.button?.target = self
         item.button?.action = #selector(togglePopover)
         statusItem = item
+        adoptExpandedInterfaceIfAvailable()
 
         let session = BoardSession(store: store)
         self.session = session
@@ -217,9 +227,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             self?.panel?.applyChrome()
         }
         session.onHeight = { [weak self] height in
-            let size = NSSize(width: 360, height: height)
-            self?.panel?.preferredContentSize = size
-            self?.popover?.contentSize = size
+            self?.applyPanelSize(height)
         }
 
         store.onChange = { [weak self] in
@@ -228,22 +236,158 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         store.start()
         renderTitle()
+        watchAnchor()
+    }
+
+    /// A size applied during the SwiftUI update is dropped while the popover is open.
+    /// The generation skips a stale retry when a newer height is already queued.
+    private func applyPanelSize(_ height: CGFloat) {
+        panelSizeGeneration += 1
+        let generation = panelSizeGeneration
+        let size = NSSize(width: 360, height: height)
+        panel?.preferredContentSize = size
+        popover?.contentSize = size
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.panelSizeGeneration == generation else { return }
+            self.panel?.preferredContentSize = size
+            self.popover?.contentSize = size
+        }
     }
 
     func popoverDidClose(_ notification: Notification) {
+        suppressShowFromThisClick()
         statusItem?.button?.highlight(false)
         session?.panelClosed()
+        anchorWasVisible = false
+        if !endingExpandedInterface {
+            cancelExpandedInterfaceSession()
+        }
     }
 
     @objc private func togglePopover() {
-        guard let button = statusItem?.button, let popover else { return }
+        guard let popover else { return }
         if popover.isShown {
-            popover.performClose(nil)
+            suppressShowFromThisClick()
+            closePopover(animated: true)
+            cancelExpandedInterfaceSession()
             return
         }
+        guard !showSuppressed else { return }
+        showPopover()
+    }
+
+    /// macOS 27 asks the delegate to present an expanded interface, but folding
+    /// the overflow list does not end that session. Selectors stay unresolved
+    /// so this still builds against an SDK that predates the API.
+    private func adoptExpandedInterfaceIfAvailable() {
+        let setter = NSSelectorFromString("setExpandedInterfaceDelegate:")
+        guard let item = statusItem, item.responds(to: setter) else { return }
+        item.perform(setter, with: self)
+    }
+
+    @objc(statusItem:didBeginExpandedInterfaceSession:)
+    func statusItem(_ statusItem: NSStatusItem, didBeginExpandedInterfaceSession session: NSObject) {
+        guard !showSuppressed else { return }
+        showPopover()
+    }
+
+    @objc(statusItemDidEndExpandedInterfaceSession:animated:)
+    func statusItemDidEndExpandedInterfaceSession(_ statusItem: NSStatusItem, animated: Bool) {
+        closePopover(animated: animated)
+    }
+
+    private func showPopover() {
+        guard let button = statusItem?.button, let popover, !popover.isShown else { return }
+        anchorWasVisible = anchorIsShown()
         session?.panelOpened()
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         button.highlight(true)
+        watchAnchor()
+    }
+
+    private func watchAnchor() {
+        guard let window = statusItem?.button?.window else { return }
+        if watchedAnchor === window, !anchorObservers.isEmpty { return }
+        for token in anchorObservers {
+            NotificationCenter.default.removeObserver(token)
+        }
+        anchorObservers.removeAll()
+        watchedAnchor = window
+        for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didMoveNotification] {
+            let token = NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.retractIfAnchorHidden() }
+            }
+            anchorObservers.append(token)
+        }
+    }
+
+    private func retractIfAnchorHidden() {
+        guard popover?.isShown == true else { return }
+        if anchorIsShown() {
+            anchorWasVisible = true
+            return
+        }
+        guard anchorWasVisible, !retractScheduled else { return }
+        retractScheduled = true
+        // Closing inside the move notification is ignored. Wait until the fold settles.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.retractScheduled = false
+            guard self.popover?.isShown == true, !self.anchorIsShown() else { return }
+            self.anchorWasVisible = false
+            self.closePopover(animated: true)
+            self.cancelExpandedInterfaceSession()
+        }
+    }
+
+    /// Folding the overflow list parks the button across the notch. Occlusion
+    /// flips while the icon is still on screen, so the menu-bar bands decide.
+    private func anchorIsShown() -> Bool {
+        guard let frame = statusItem?.button?.window?.frame, frame.width > 1, frame.height > 1 else { return false }
+        for screen in NSScreen.screens where frame.intersects(screen.frame) {
+            let visible = menuBands(screen).reduce(CGFloat(0)) { $0 + frame.intersection($1).width }
+            if visible >= frame.width * 0.75 { return true }
+        }
+        return false
+    }
+
+    private func menuBands(_ screen: NSScreen) -> [NSRect] {
+        if let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea,
+           left.width > 1, right.width > 1 {
+            return [left, right]
+        }
+        let height = max(screen.safeAreaInsets.top, 24)
+        return [NSRect(x: screen.frame.minX, y: screen.frame.maxY - height, width: screen.frame.width, height: height)]
+    }
+
+    private func closePopover(animated: Bool) {
+        guard let popover, popover.isShown else { return }
+        endingExpandedInterface = true
+        let previous = popover.animates
+        popover.animates = animated
+        popover.close()
+        popover.animates = previous
+        endingExpandedInterface = false
+    }
+
+    private func suppressShowFromThisClick() {
+        let until = ProcessInfo.processInfo.systemUptime + 0.4
+        if until > suppressShowUntil { suppressShowUntil = until }
+    }
+
+    private var showSuppressed: Bool {
+        ProcessInfo.processInfo.systemUptime < suppressShowUntil
+    }
+
+    private func cancelExpandedInterfaceSession() {
+        let getter = NSSelectorFromString("expandedInterfaceSession")
+        let cancel = NSSelectorFromString("cancel")
+        guard let item = statusItem, item.responds(to: getter),
+              let session = item.perform(getter)?.takeUnretainedValue() as? NSObject,
+              session.responds(to: cancel) else { return }
+        endingExpandedInterface = true
+        session.perform(cancel)
+        endingExpandedInterface = false
     }
 
     private func renderTitle() {

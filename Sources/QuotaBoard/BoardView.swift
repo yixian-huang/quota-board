@@ -13,12 +13,58 @@ private struct Measures: Equatable {
     var body: CGFloat = 0
 }
 
-private struct MeasureKey: PreferenceKey {
-    static let defaultValue = Measures()
-    static func reduce(value: inout Measures, nextValue: () -> Measures) {
-        let next = nextValue()
-        if next.bus > 0 { value.bus = next.bus }
-        if next.body > 0 { value.body = next.body }
+private final class ProbeCache: @unchecked Sendable {
+    var value: CGFloat = -1
+}
+
+private struct MeasureHeight: Layout, @unchecked Sendable {
+    var cache: ProbeCache
+    var onChange: (CGFloat) -> Void
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? 0
+        guard width > 300, let child = subviews.first else {
+            return CGSize(width: width, height: 0)
+        }
+        // Nil height asks for the list's own height. The scroll view's proposal
+        // is the viewport, which is what locked the panel at its first guess.
+        let measured = child.sizeThatFits(ProposedViewSize(width: width, height: nil))
+        let next = measured.height.rounded()
+        if next > 1, abs(self.cache.value - next) > 0.5 {
+            self.cache.value = next
+            let report = onChange
+            DispatchQueue.main.async { report(next) }
+        }
+        return CGSize(width: width, height: max(measured.height, 0))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(
+            at: bounds.origin,
+            anchor: .topLeading,
+            proposal: ProposedViewSize(width: bounds.width, height: nil)
+        )
+    }
+}
+
+private struct BoardMeasuringKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    fileprivate var boardMeasuring: Bool {
+        get { self[BoardMeasuringKey.self] }
+        set { self[BoardMeasuringKey.self] = newValue }
+    }
+}
+
+private extension View {
+    @ViewBuilder func boardAnchor(enabled: Bool, _ id: String) -> some View {
+        if enabled {
+            anchorPreference(key: AnchorMapKey.self, value: .bounds) { [id: $0] }
+        } else {
+            self
+        }
     }
 }
 
@@ -34,6 +80,7 @@ struct BoardView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var heights = Measures()
+    @State private var bodyProbe = ProbeCache()
 
     private var palette: BoardPalette { BoardPalette.make(dark: colorScheme == .dark) }
 
@@ -76,9 +123,11 @@ struct BoardView: View {
             .allowsHitTesting(session.float != nil)
         }
         .environment(\.boardPalette, palette)
-        .onPreferenceChange(MeasureKey.self) { heights = $0 }
         .onPreferenceChange(ScrollOffsetKey.self) { session.noteScroll($0) }
         .onChange(of: panelHeight) { _, height in session.reportHeight(height) }
+        .onChange(of: busTotal == nil) { _, absent in
+            if absent, heights.bus != 0 { heights.bus = 0 }
+        }
         .onAppear { session.reportHeight(panelHeight) }
     }
 
@@ -171,15 +220,13 @@ struct BoardView: View {
         VStack(spacing: 0) {
             if let busTotal {
                 BusHeader(total: busTotal)
-                    .background(GeometryReader { proxy in
-                        Color.clear.preference(key: MeasureKey.self, value: Measures(bus: proxy.size.height))
-                    })
+                    .fixedSize(horizontal: false, vertical: true)
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { newHeight in
+                        rememberBus(newHeight)
+                    }
             }
             ScrollView {
                 screenBody
-                    .background(GeometryReader { proxy in
-                        Color.clear.preference(key: MeasureKey.self, value: Measures(body: proxy.size.height))
-                    })
                     .background(GeometryReader { proxy in
                         Color.clear.preference(
                             key: ScrollOffsetKey.self,
@@ -188,6 +235,15 @@ struct BoardView: View {
                     })
             }
             .frame(height: scrollHeight)
+        }
+        .background {
+            MeasureHeight(cache: bodyProbe, onChange: rememberBody) {
+                screenBody
+                    .environment(\.boardMeasuring, true)
+            }
+            .hidden()
+            .accessibilityHidden(true)
+            .allowsHitTesting(false)
         }
         .background { screenFill }
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -330,6 +386,18 @@ struct BoardView: View {
         return CGFloat(items) * 22 + CGFloat(separators) * 10 + 8
     }
 
+    private func rememberBus(_ height: CGFloat) {
+        let next = height.rounded()
+        guard next > 1, abs(heights.bus - next) > 0.5 else { return }
+        heights.bus = next
+    }
+
+    private func rememberBody(_ height: CGFloat) {
+        let next = height.rounded()
+        guard next > 1, abs(heights.body - next) > 0.5 else { return }
+        heights.body = next
+    }
+
     private func tipOffset(_ rect: CGRect, in size: CGSize) -> CGSize {
         let width: CGFloat = min(280, size.width - 16)
         var x = rect.midX - width / 2
@@ -460,6 +528,7 @@ private struct AccountCard: View {
     @ObservedObject var session: BoardSession
     var snapshot: ProviderSnapshot
     @Environment(\.boardPalette) private var palette
+    @Environment(\.boardMeasuring) private var measuring
 
     private var key: String { snapshot.billingIdentity }
 
@@ -512,7 +581,7 @@ private struct AccountCard: View {
             KeyCap(more: true, help: "更多", role: .flat, down: session.float == .card(key)) {
                 session.toggleCardMenu(key)
             }
-            .anchorPreference(key: AnchorMapKey.self, value: .bounds) { ["card-\(key)": $0] }
+            .boardAnchor(enabled: !measuring, "card-\(key)")
             Spacer(minLength: 8)
             if let tightest = snapshot.tightest {
                 Readout(
@@ -626,6 +695,7 @@ private struct NameEditor: View {
     var key: String
     @FocusState private var focused: Bool
     @Environment(\.boardPalette) private var palette
+    @Environment(\.boardMeasuring) private var measuring
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -649,7 +719,7 @@ private struct NameEditor: View {
                 SignalRow(kind: .error, text: nameError)
             }
         }
-        .onAppear { focused = true }
+        .onAppear { if !measuring { focused = true } }
     }
 }
 
@@ -779,6 +849,7 @@ private struct StripColumn: View {
     var snapshot: ProviderSnapshot
     var band: CGFloat
     @Environment(\.boardPalette) private var palette
+    @Environment(\.boardMeasuring) private var measuring
     @Environment(\.isFocused) private var focused
     @State private var hovered = false
 
@@ -830,10 +901,10 @@ private struct StripColumn: View {
         }
         .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
-        .focusable()
+        .focusable(!measuring)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityText(best: best, worth: worth))
-        .anchorPreference(key: AnchorMapKey.self, value: .bounds) { ["tip-\(tipID)": $0] }
+        .boardAnchor(enabled: !measuring, "tip-\(tipID)")
         .onHover { inside in
             hovered = inside
             if inside { showTip(best: best, worth: worth) } else if !focused { session.hideTip(id: tipID) }
@@ -935,6 +1006,7 @@ private struct TimelineLane: View {
     @ObservedObject var session: BoardSession
     var snapshot: ProviderSnapshot
     @Environment(\.boardPalette) private var palette
+    @Environment(\.boardMeasuring) private var measuring
     @Environment(\.isFocused) private var focused
     @State private var hovered = false
 
@@ -961,10 +1033,10 @@ private struct TimelineLane: View {
         .frame(height: 20)
         .background(hovered || focused ? palette.sLine : .clear, in: RoundedRectangle(cornerRadius: 3))
         .contentShape(Rectangle())
-        .focusable()
+        .focusable(!measuring)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityText)
-        .anchorPreference(key: AnchorMapKey.self, value: .bounds) { ["tip-\(tipID)": $0] }
+        .boardAnchor(enabled: !measuring, "tip-\(tipID)")
         .onHover { inside in
             hovered = inside
             if inside { showTip() } else if !focused { session.hideTip(id: tipID) }
