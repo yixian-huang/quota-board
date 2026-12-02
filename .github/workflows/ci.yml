@@ -1,0 +1,25 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+jobs:
+  test:
+    name: Build and test
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show Swift
+        run: swift --version
+
+      - name: Test
+        run: swift test --disable-sandbox
+
+      - name: Self-test the binary
+        run: |
+          swift build --disable-sandbox
+          "$(swift build --disable-sandbox --show-bin-path)/QuotaBoard" --self-test

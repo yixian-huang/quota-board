@@ -18,6 +18,9 @@ jobs:
       - name: Show Swift
         run: swift --version
 
+      - name: Test
+        run: swift test --disable-sandbox
+
       - name: Package and self-test
         run: scripts/package-app.sh "${GITHUB_REF_NAME#v}"
 

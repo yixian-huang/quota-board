@@ -136,24 +136,24 @@ enum MenuBarTitle {
 enum ResourceBundle {
     static let name = "QuotaBoard_QuotaBoard.bundle"
 
-    static let shared: Bundle? = locate(
-        resourceURL: Bundle.main.resourceURL,
-        bundleURL: Bundle.main.bundleURL,
-        executableURL: Bundle.main.executableURL
-    )
+    private final class Finder {}
 
     /// In an app: Contents/Resources. Beside a bare binary: its own folder.
-    static func candidates(resourceURL: URL?, bundleURL: URL, executableURL: URL?) -> [URL] {
-        let folders = [resourceURL, bundleURL, executableURL?.deletingLastPathComponent()].compactMap { $0 }
-        var seen = Set<String>()
-        return folders
-            .map { $0.appendingPathComponent(name) }
-            .filter { seen.insert($0.standardizedFileURL.path).inserted }
-    }
+    /// Under `swift test`: beside the test bundle that holds this code.
+    static let shared: Bundle? = {
+        let code = Bundle(for: Finder.self)
+        return locate(in: [
+            Bundle.main.resourceURL,
+            Bundle.main.bundleURL,
+            Bundle.main.executableURL?.deletingLastPathComponent(),
+            code.resourceURL,
+            code.bundleURL.deletingLastPathComponent(),
+        ])
+    }()
 
-    static func locate(resourceURL: URL?, bundleURL: URL, executableURL: URL?) -> Bundle? {
-        for url in candidates(resourceURL: resourceURL, bundleURL: bundleURL, executableURL: executableURL) {
-            if let bundle = Bundle(url: url) { return bundle }
+    static func locate(in folders: [URL?]) -> Bundle? {
+        for folder in folders.compactMap({ $0 }) {
+            if let bundle = Bundle(url: folder.appendingPathComponent(name)) { return bundle }
         }
         return nil
     }

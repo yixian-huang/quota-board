@@ -11,6 +11,7 @@ The quota endpoints are the ones those clients already use. The fields are not a
 macOS 14 and Swift 6. `swift run` has to disable the sandbox, or it cannot read the logins in your home directory. The built binary itself has no App Sandbox.
 
 ```sh
+swift test --disable-sandbox
 swift run --disable-sandbox QuotaBoard --self-test
 swift run --disable-sandbox QuotaBoard --dump
 swift build --disable-sandbox
@@ -24,7 +25,7 @@ export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 export PATH="$DEVELOPER_DIR/Toolchains/XcodeDefault.xctoolchain/usr/bin:$PATH"
 ```
 
-`--self-test` checks parsing, sorting, meters, remaining value, and reset-feed documents. It does not open the menu bar or use the network. `--dump` prints one reading in the terminal. The last command leaves the app in the menu bar.
+`swift test` runs the full suite: parsing, de-duplication, sorting, meters, remaining value, reset-feed documents, refresh timing and the cache. It does not use the network. `--self-test` checks only the built program: icons are found, a reading parses, and the cache encodes. The packaging script runs it inside the app. Neither opens the menu bar. `--dump` prints one reading in the terminal. The last command leaves the app in the menu bar.
 
 Why a reading failed goes to the unified log: the request's method, host, path and status, and which card failed and why. The log hides details such as response bodies by default. With `--verbose` the same diagnostics, details included, also go to stderr, for example `swift run --disable-sandbox QuotaBoard --dump --verbose`. While the app runs in the background, watch them with:
 
@@ -87,7 +88,7 @@ The reset-notices page is a placeholder. The panel does not request a feed. Quot
 
 ## Releases
 
-Pushing a `v*` tag makes GitHub Actions run `scripts/package-app.sh`, which builds a universal `QuotaBoard.app`, runs the self-test inside it, and publishes `QuotaBoard-macos.zip` on [Releases](https://github.com/yixian-huang/quota-board/releases). Run the same script locally to get the app in `dist/`.
+Pushes to `main` and pull requests make GitHub Actions run `swift test` and `--self-test`. Pushing a `v*` tag runs the tests, then `scripts/package-app.sh`, which builds a universal `QuotaBoard.app`, runs the self-test inside it, and publishes `QuotaBoard-macos.zip` on [Releases](https://github.com/yixian-huang/quota-board/releases). Run the same script locally to get the app in `dist/`.
 
 Unzip and move `QuotaBoard.app` to Applications. The app is ad-hoc signed and not notarized, so macOS blocks a browser download. Run `xattr -d com.apple.quarantine /Applications/QuotaBoard.app`, then open it again.
 

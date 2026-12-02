@@ -11,6 +11,7 @@ macOS 菜单栏里的剩余额度。读取这台机器上已经登录的 Claude�
 macOS 14，Swift 6。`swift run` 必须关掉沙箱，否则读不到家目录里的登录信息。编译出的程序本身没有 App Sandbox。
 
 ```sh
+swift test --disable-sandbox
 swift run --disable-sandbox QuotaBoard --self-test
 swift run --disable-sandbox QuotaBoard --dump
 swift build --disable-sandbox
@@ -24,7 +25,7 @@ export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 export PATH="$DEVELOPER_DIR/Toolchains/XcodeDefault.xctoolchain/usr/bin:$PATH"
 ```
 
-`--self-test` 检查解析、排序、电平、剩余价值和重置预告文档，不打开菜单栏，也不访问网络。`--dump` 在终端打一次读数。最后一条命令让程序留在菜单栏里。
+`swift test` 跑完整测试：解析、去重、排序、电平、剩余价值、重置预告文档、刷新时机和缓存，不访问网络。`--self-test` 只检查编好的程序本身：图标找得到，读数能解析，缓存能编码；打包脚本在 `.app` 里跑它。两者都不打开菜单栏。`--dump` 在终端打一次读数。最后一条命令让程序留在菜单栏里。
 
 读数失败的原因写进系统日志：请求的方法、主机、路径和状态码，以及哪张卡、为什么失败。响应体等细节默认被系统日志隐去。加 `--verbose` 时同一份诊断连同细节打到 stderr，例如 `swift run --disable-sandbox QuotaBoard --dump --verbose`。程序在后台跑着时用下面的命令看：
 
@@ -87,7 +88,7 @@ sub2api 用管理员 API Key，放在请求头 `x-api-key`。钥匙串里如果�
 
 ## 发布
 
-推送 `v*` 标签后，GitHub Actions 执行 `scripts/package-app.sh`，打出通用的 `QuotaBoard.app`，在包里跑一遍自检，再把 `QuotaBoard-macos.zip` 发布到 [Releases](https://github.com/yixian-huang/quota-board/releases)。本地执行同一个脚本，产物在 `dist/`。
+推送到 `main` 或提 PR 时，GitHub Actions 跑 `swift test` 和 `--self-test`。推送 `v*` 标签后，先跑测试，再执行 `scripts/package-app.sh`，打出通用的 `QuotaBoard.app`，在包里跑一遍自检，再把 `QuotaBoard-macos.zip` 发布到 [Releases](https://github.com/yixian-huang/quota-board/releases)。本地执行同一个脚本，产物在 `dist/`。
 
 解压后把 `QuotaBoard.app` 放进「应用程序」。程序只有临时签名，没有公证。从浏览器下载时 macOS 会拦住它，执行 `xattr -d com.apple.quarantine /Applications/QuotaBoard.app` 后再打开。
 

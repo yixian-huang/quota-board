@@ -17,5 +17,9 @@ let package = Package(
                 .linkedLibrary("sqlite3")
             ]
         ),
+        .testTarget(
+            name: "QuotaBoardTests",
+            dependencies: ["QuotaBoard"]
+        ),
     ]
 )
