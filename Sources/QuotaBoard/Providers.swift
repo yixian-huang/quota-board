@@ -25,9 +25,25 @@ enum ProviderFailure: Error, Equatable {
 
 enum HTTP {
     static func data(for request: URLRequest) async throws -> (Int, Data) {
-        let (data, response) = try await URLSession.shared.data(for: request)
-        let status = (response as? HTTPURLResponse)?.statusCode ?? -1
-        return (status, data)
+        let label = describe(request)
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+            if !(200..<300).contains(status) {
+                Log.http.notice("\(label) → HTTP \(status)", detail: Log.snippet(data))
+            }
+            return (status, data)
+        } catch {
+            Log.http.notice("\(label) failed: \(Log.describe(error))")
+            throw error
+        }
+    }
+
+    /// Method, host and path. Queries and headers stay out of the log.
+    static func describe(_ request: URLRequest) -> String {
+        let method = request.httpMethod ?? "GET"
+        guard let url = request.url else { return method }
+        return "\(method) \(url.host() ?? "")\(url.path())"
     }
 
     static func get(_ url: URL, headers: [String: String]) async throws -> (Int, Data) {
@@ -140,6 +156,7 @@ enum ClaudeProvider {
                 } catch let refreshError as ProviderFailure {
                     return failed("claude", "Claude", "Claude", plan: planName(oauth.subscriptionType), refreshError)
                 } catch is ParseError {
+                    Log.provider.notice("claude: usage after refresh did not parse")
                     return failed("claude", "Claude", "Claude", plan: nil, .malformed)
                 } catch {
                     return failed("claude", "Claude", "Claude", plan: nil, .http(-1, "Claude 请求失败"))
@@ -628,7 +645,8 @@ func failed(
     plan: String?,
     _ error: ProviderFailure
 ) -> ProviderSnapshot {
-    ProviderSnapshot(
+    Log.provider.notice("\(id): \(error.message)")
+    return ProviderSnapshot(
         id: id,
         name: name,
         shortName: shortName,

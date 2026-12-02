@@ -359,7 +359,17 @@ enum KeychainSecret {
             return nil
         }
         process.waitUntilExit()
-        guard process.terminationStatus == 0 else { return nil }
+        guard process.terminationStatus == 0 else {
+            // Never log the arguments: an update carries the secret.
+            let service = arguments.firstIndex(of: "-s").flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil } ?? "?"
+            let message = "security \(arguments.first ?? "") for \(service) exited \(process.terminationStatus)"
+            if process.terminationStatus == 44 {
+                Log.app.debug(message + " (no such item)")
+            } else {
+                Log.app.notice(message)
+            }
+            return nil
+        }
         return String(data: output.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)
     }
 }

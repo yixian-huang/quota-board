@@ -376,7 +376,7 @@ enum LoginItem {
                 try service.register()
             }
         } catch {
-            // The status read below reports the outcome.
+            Log.app.notice("login item: \(error.localizedDescription)")
         }
         if service.status == .requiresApproval {
             SMAppService.openSystemSettingsLoginItems()

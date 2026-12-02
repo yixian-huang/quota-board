@@ -66,6 +66,7 @@ enum ClaudeCredentials {
 
     static func refresh(_ oauth: ClaudeOAuth) async throws -> ClaudeOAuth {
         if backoff.withLock({ $0.blocks() }) {
+            Log.provider.debug("claude: login refresh held back by rate limit")
             throw ProviderFailure.claudeRefreshLimited
         }
         var request = URLRequest(url: URL(string: "https://console.anthropic.com/v1/oauth/token")!)
@@ -79,12 +80,15 @@ enum ClaudeCredentials {
             "refresh_token": oauth.refreshToken,
             "client_id": clientID,
         ])
-        let (data, response) = try await URLSession.shared.data(for: request)
-        let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+        let (status, data) = try await HTTP.data(for: request)
         guard status == 200 else {
             let failure = refreshFailure(status: status, data: data)
             if failure == .claudeRefreshLimited {
-                backoff.withLock { $0.limited() }
+                let wait = backoff.withLock { state -> TimeInterval in
+                    state.limited()
+                    return state.step
+                }
+                Log.provider.notice("claude: login refresh rate-limited, next try in \(Int(wait))s")
             }
             throw failure
         }
@@ -361,12 +365,14 @@ enum CursorCredentials {
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         } catch {
+            Log.provider.notice("cursor: temporary folder failed: \(Log.describe(error))")
             return .unreadable
         }
         defer { try? FileManager.default.removeItem(at: directory) }
         do {
             try copyDatabase(source, to: directory)
         } catch {
+            Log.provider.notice("cursor: copying state.vscdb failed: \(Log.describe(error))")
             return .unreadable
         }
 
@@ -377,7 +383,10 @@ enum CursorCredentials {
         defer {
             if let handle { sqlite3_close(handle) }
         }
-        guard status == SQLITE_OK, let db = handle else { return .unreadable }
+        guard status == SQLITE_OK, let db = handle else {
+            Log.provider.notice("cursor: sqlite open failed with code \(status)")
+            return .unreadable
+        }
         sqlite3_busy_timeout(db, 3_000)
 
         let token: String
@@ -444,6 +453,7 @@ enum CursorCredentials {
         case SQLITE_DONE:
             return .none
         default:
+            Log.provider.notice("cursor: sqlite query failed with code \(code)")
             return .failed
         }
     }

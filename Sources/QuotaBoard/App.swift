@@ -80,6 +80,8 @@ final class QuotaStore {
         saveCache()
         let delay = readAgainSoon ? 2 : RefreshPlan.delay(snapshots)
         readAgainSoon = false
+        let failedCount = fetched.filter { $0.error != nil }.count
+        Log.app.info("read \(fetched.count) cards, \(failedCount) with errors; next read in \(Int(delay))s")
         schedule(after: delay)
     }
 
@@ -225,7 +227,10 @@ final class QuotaStore {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.readSoon(after: 5) }
+            MainActor.assumeIsolated {
+                Log.app.info("woke from sleep")
+                self?.readSoon(after: 5)
+            }
         }
         let monitor = NWPathMonitor()
         monitor.pathUpdateHandler = { [weak self] path in
@@ -240,6 +245,7 @@ final class QuotaStore {
         let wasDown = networkUp == false
         networkUp = up
         if up, wasDown {
+            Log.app.info("network is back")
             readSoon(after: 2)
         }
     }
@@ -255,7 +261,11 @@ final class QuotaStore {
 
     private func saveCache() {
         let cache = BoardCache(savedAt: lastUpdated ?? Date(), snapshots: fetched, upstreams: UpstreamMemory.contents)
-        try? BoardCacheStore.save(cache)
+        do {
+            try BoardCacheStore.save(cache)
+        } catch {
+            Log.app.notice("saving the last reading failed: \(Log.describe(error))")
+        }
     }
 
     private func publish() {
