@@ -346,11 +346,18 @@ struct BoardView: View {
     private func menuRows(_ float: BoardFloat) -> [MenuRow] {
         switch float {
         case .look:
-            return PanelTheme.allCases.map { theme in
+            var rows = PanelTheme.allCases.map { theme in
                 MenuRow(id: theme.rawValue, title: theme.title, checked: session.theme == theme) {
                     session.pickTheme(theme)
                 }
             }
+            if session.canOpenAtLogin {
+                rows.append(MenuRow(id: "sep", title: "", separator: true) {})
+                rows.append(MenuRow(id: "login", title: "登录时打开", checked: session.opensAtLogin) {
+                    session.toggleOpenAtLogin()
+                })
+            }
+            return rows
         case .sort:
             return [
                 MenuRow(id: "expiry", title: "按到期", checked: session.sort == .expiry) { session.pickSort(.expiry) },

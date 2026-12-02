@@ -28,7 +28,7 @@ export PATH="$DEVELOPER_DIR/Toolchains/XcodeDefault.xctoolchain/usr/bin:$PATH"
 
 The menu bar still shows the window that expires soonest and its remaining percent, and it follows the system appearance. The panel is a warm plate around one dark screen. Meter bars light by what remains; a full bar is unused. 70% used turns amber and 90% turns red. The app reads quota every 5 minutes, or about ten seconds after a window resets if that comes first. Waking from sleep or getting the network back triggers one more read. Refresh in the panel reads again immediately. After Claude rate-limits a login refresh, the app waits 5 minutes before trying again, doubling the wait on each further limit up to an hour. The app has no Dock icon.
 
-The screen has two pages. Quota can switch between a list and a chart. A list card is the name, the meters, a note, then the billing day. Windows that reset at the same moment share one countdown. The chart lines the accounts up as a meter bridge, with a log-scaled reset timeline underneath. The timeline stays hidden when nothing resets in the future. Reset notices are a placeholder and do not call a feed. Panel appearance can follow the system, or stay light or dark. That choice changes only the panel.
+The screen has two pages. Quota can switch between a list and a chart. A list card is the name, the meters, a note, then the billing day. Windows that reset at the same moment share one countdown. The chart lines the accounts up as a meter bridge, with a log-scaled reset timeline underneath. The timeline stays hidden when nothing resets in the future. Reset notices are a placeholder and do not call a feed. Panel appearance can follow the system, or stay light or dark. That choice changes only the panel. When the app runs as `QuotaBoard.app`, the appearance menu also has Open at Login (shown as 登录时打开). The first time, macOS may ask you to approve it in System Settings › General › Login Items.
 
 ## Local logins
 
@@ -81,9 +81,9 @@ The reset-notices page is a placeholder. The panel does not request a feed. Quot
 
 ## Releases
 
-Pushing a `v*` tag makes GitHub Actions build a universal macOS binary and publish it on [Releases](https://github.com/yixian-huang/quota-board/releases).
+Pushing a `v*` tag makes GitHub Actions run `scripts/package-app.sh`, which builds a universal `QuotaBoard.app`, runs the self-test inside it, and publishes `QuotaBoard-macos.zip` on [Releases](https://github.com/yixian-huang/quota-board/releases). Run the same script locally to get the app in `dist/`.
 
-The archive contains `QuotaBoard` and `QuotaBoard_QuotaBoard.bundle` beside it. Keep them in the same directory. A browser download may be blocked by macOS. From that same directory, run `xattr -d com.apple.quarantine QuotaBoard`, then open it again.
+Unzip and move `QuotaBoard.app` to Applications. The app is ad-hoc signed and not notarized, so macOS blocks a browser download. Run `xattr -d com.apple.quarantine /Applications/QuotaBoard.app`, then open it again.
 
 ## License
 

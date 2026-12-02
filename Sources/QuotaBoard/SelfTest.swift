@@ -156,7 +156,7 @@ enum SelfTest {
         check(Mark.kind(for: sample("claude", "Codex", used: 1)) == .claude, "id wins over name")
         check(Mark.icon(.board, side: 16).size == NSSize(width: 16, height: 16), "board icon")
         for name in ["claude", "codex", "cursor", "cursor-dark", "grok"] {
-            check(Bundle.module.url(forResource: name, withExtension: "png") != nil, "icon \(name)")
+            check(ResourceBundle.shared?.url(forResource: name, withExtension: "png") != nil, "icon \(name)")
         }
         for kind in [Mark.Kind.claude, .codex, .cursor, .grok] {
             let icon = Mark.icon(kind, side: 16)

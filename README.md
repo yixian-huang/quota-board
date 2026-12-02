@@ -28,7 +28,7 @@ export PATH="$DEVELOPER_DIR/Toolchains/XcodeDefault.xctoolchain/usr/bin:$PATH"
 
 菜单栏仍显示最快到期的那一档和剩余百分比，并跟随系统外观。点开是一块暖色底板上的深色屏。电平按剩余点亮，满条表示还没用；已用到 70% 转黄，90% 转红。平时每 5 分钟读一次额度；某一档在这之前重置的话，重置后十秒左右就读。从睡眠唤醒或网络恢复时补读一次。面板里的刷新立刻重读。Claude 刷新登录被限流后，5 分钟内不再刷新，再被限流就加倍等待，最长 1 小时。程序没有程序坞图标。
 
-屏上有两个页。「剩余额度」可以在列表和图表之间换。列表是账号卡：名称、电平、备注，账单日在最后。同一时刻重置的窗口共用一条倒计时。图表把各账号排成电平桥，下面是对数刻度的重置时间轴；没有未来的重置时间时不画时间轴。「重置预告」目前是占位，不读取汇总服务。面板外观可以跟随系统、固定浅色或固定深色，只改这块面板。
+屏上有两个页。「剩余额度」可以在列表和图表之间换。列表是账号卡：名称、电平、备注，账单日在最后。同一时刻重置的窗口共用一条倒计时。图表把各账号排成电平桥，下面是对数刻度的重置时间轴；没有未来的重置时间时不画时间轴。「重置预告」目前是占位，不读取汇总服务。面板外观可以跟随系统、固定浅色或固定深色，只改这块面板。以 `.app` 运行时，外观菜单里还有「登录时打开」；第一次打开它，系统可能要你在「系统设置 › 通用 › 登录项」里批准。
 
 ## 本机登录
 
@@ -81,9 +81,9 @@ sub2api 用管理员 API Key，放在请求头 `x-api-key`。钥匙串里如果�
 
 ## 发布
 
-推送 `v*` 标签后，GitHub Actions 会编译 macOS 通用二进制，并发布到 [Releases](https://github.com/yixian-huang/quota-board/releases)。
+推送 `v*` 标签后，GitHub Actions 执行 `scripts/package-app.sh`，打出通用的 `QuotaBoard.app`，在包里跑一遍自检，再把 `QuotaBoard-macos.zip` 发布到 [Releases](https://github.com/yixian-huang/quota-board/releases)。本地执行同一个脚本，产物在 `dist/`。
 
-压缩包里是 `QuotaBoard` 和旁边的 `QuotaBoard_QuotaBoard.bundle`。两者要留在同一目录。从浏览器下载时，macOS 可能拦住这个程序。在同一目录执行 `xattr -d com.apple.quarantine QuotaBoard` 后再打开。
+解压后把 `QuotaBoard.app` 放进「应用程序」。程序只有临时签名，没有公证。从浏览器下载时 macOS 会拦住它，执行 `xattr -d com.apple.quarantine /Applications/QuotaBoard.app` 后再打开。
 
 ## 许可证
 

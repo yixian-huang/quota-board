@@ -55,7 +55,7 @@ enum Mark {
         if let cached = bundledLock.withLock({ bundledImages[name] }) {
             return cached
         }
-        guard let url = Bundle.module.url(forResource: name, withExtension: "png") else { return nil }
+        guard let url = ResourceBundle.shared?.url(forResource: name, withExtension: "png") else { return nil }
         guard let image = NSImage(contentsOf: url) else { return nil }
         return bundledLock.withLock {
             if let cached = bundledImages[name] { return cached }
@@ -128,5 +128,33 @@ enum MenuBarTitle {
         attachment.image = image
         attachment.bounds = NSRect(x: 0, y: (font.capHeight - side) / 2, width: side, height: side)
         return NSAttributedString(attachment: attachment)
+    }
+}
+
+/// The SwiftPM resource bundle, looked up without `Bundle.module`, which stops the
+/// program when the bundle is not where that SwiftPM version expects it.
+enum ResourceBundle {
+    static let name = "QuotaBoard_QuotaBoard.bundle"
+
+    static let shared: Bundle? = locate(
+        resourceURL: Bundle.main.resourceURL,
+        bundleURL: Bundle.main.bundleURL,
+        executableURL: Bundle.main.executableURL
+    )
+
+    /// In an app: Contents/Resources. Beside a bare binary: its own folder.
+    static func candidates(resourceURL: URL?, bundleURL: URL, executableURL: URL?) -> [URL] {
+        let folders = [resourceURL, bundleURL, executableURL?.deletingLastPathComponent()].compactMap { $0 }
+        var seen = Set<String>()
+        return folders
+            .map { $0.appendingPathComponent(name) }
+            .filter { seen.insert($0.standardizedFileURL.path).inserted }
+    }
+
+    static func locate(resourceURL: URL?, bundleURL: URL, executableURL: URL?) -> Bundle? {
+        for url in candidates(resourceURL: resourceURL, bundleURL: bundleURL, executableURL: executableURL) {
+            if let bundle = Bundle(url: url) { return bundle }
+        }
+        return nil
     }
 }

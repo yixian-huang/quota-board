@@ -1,4 +1,5 @@
 import AppKit
+import ServiceManagement
 import SwiftUI
 
 struct BoardTip: Equatable {
@@ -53,6 +54,9 @@ final class BoardSession: ObservableObject {
     @Published var float: BoardFloat?
     @Published var tip: BoardTip?
     @Published var preferredHeight: CGFloat = 480
+    @Published var opensAtLogin = false
+    /// Login items need an app bundle. `swift run` and a bare binary hide the switch.
+    let canOpenAtLogin = LoginItem.available
 
     var onChrome: ((PanelTheme) -> Void)?
     var onHeight: ((CGFloat) -> Void)?
@@ -102,6 +106,12 @@ final class BoardSession: ObservableObject {
     func panelOpened() {
         fees = FeeStore.load()
         syncFromStore()
+        opensAtLogin = LoginItem.enabled
+    }
+
+    func toggleOpenAtLogin() {
+        float = nil
+        opensAtLogin = LoginItem.toggle()
     }
 
     func panelClosed() {
@@ -343,5 +353,34 @@ final class BoardSession: ObservableObject {
     private func providerQuery() -> String {
         let ids = (snapshots + hidden).compactMap { Mark.kind(for: $0)?.feedID }.filter { !$0.isEmpty }
         return Array(Set(ids)).sorted().joined(separator: ",")
+    }
+}
+
+enum LoginItem {
+    static var available: Bool {
+        Bundle.main.bundleIdentifier != nil && Bundle.main.bundleURL.pathExtension == "app"
+    }
+
+    static var enabled: Bool {
+        available && SMAppService.mainApp.status == .enabled
+    }
+
+    /// Returns whether the app now opens at login. Approval waits in System Settings, which is opened for it.
+    static func toggle() -> Bool {
+        guard available else { return false }
+        let service = SMAppService.mainApp
+        do {
+            if service.status == .enabled {
+                try service.unregister()
+            } else {
+                try service.register()
+            }
+        } catch {
+            // The status read below reports the outcome.
+        }
+        if service.status == .requiresApproval {
+            SMAppService.openSystemSettingsLoginItems()
+        }
+        return service.status == .enabled
     }
 }
