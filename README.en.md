@@ -4,7 +4,7 @@
 
 A macOS menu-bar app for remaining quota. It reads the Claude, Codex, Cursor, and Grok logins already on this machine, and Codex accounts on `sub2api`, `new-api`, and CPA. The panel is one dark screen: each card shows the tightest window, when it resets, and the next billing day.
 
-The quota endpoints are the ones those clients already use. The fields are not a stable public API. A failed read keeps the last successful result on the card.
+The quota endpoints are the ones those clients already use. The fields are not a stable public API. A failed read keeps the last successful result on the card. When a whole gateway cannot be read, its accounts also keep their last reading. The last reading is saved to `~/Library/Caches/QuotaBoard/last-reading.json`; the app shows it at launch and replaces it after the first refresh. A file older than 7 days is ignored.
 
 ## Run
 
@@ -26,7 +26,7 @@ export PATH="$DEVELOPER_DIR/Toolchains/XcodeDefault.xctoolchain/usr/bin:$PATH"
 
 `--self-test` checks parsing, sorting, meters, remaining value, and reset-feed documents. It does not open the menu bar or use the network. `--dump` prints one reading in the terminal. The last command leaves the app in the menu bar.
 
-The menu bar still shows the window that expires soonest and its remaining percent, and it follows the system appearance. The panel is a warm plate around one dark screen. Meter bars light by what remains; a full bar is unused. 70% used turns amber and 90% turns red. The app reads quota every 5 minutes. Refresh in the panel reads again immediately. The app has no Dock icon.
+The menu bar still shows the window that expires soonest and its remaining percent, and it follows the system appearance. The panel is a warm plate around one dark screen. Meter bars light by what remains; a full bar is unused. 70% used turns amber and 90% turns red. The app reads quota every 5 minutes, or about ten seconds after a window resets if that comes first. Waking from sleep or getting the network back triggers one more read. Refresh in the panel reads again immediately. After Claude rate-limits a login refresh, the app waits 5 minutes before trying again, doubling the wait on each further limit up to an hour. The app has no Dock icon.
 
 The screen has two pages. Quota can switch between a list and a chart. A list card is the name, the meters, a note, then the billing day. Windows that reset at the same moment share one countdown. The chart lines the accounts up as a meter bridge, with a log-scaled reset timeline underneath. The timeline stays hidden when nothing resets in the future. Reset notices are a placeholder and do not call a feed. Panel appearance can follow the system, or stay light or dark. That choice changes only the panel.
 

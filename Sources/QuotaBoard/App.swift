@@ -1,4 +1,5 @@
 import AppKit
+import Network
 
 private nonisolated(unsafe) var retainedDelegate: AppDelegate?
 
@@ -42,13 +43,23 @@ final class QuotaStore {
     var isRefreshing = false
     var lastUpdated: Date?
     var onChange: (() -> Void)?
+    private var nextRead: Task<Void, Never>?
+    private var readAgainSoon = false
+    private var networkUp: Bool?
+    private var pathMonitor: NWPathMonitor?
+    private var wakeObserver: NSObjectProtocol?
 
     func start() {
-        Task { await loop() }
+        restoreCache()
+        watchSystem()
+        schedule(after: 0)
     }
 
     func refresh(userInitiated: Bool = false) async {
-        guard !isRefreshing else { return }
+        guard !isRefreshing else {
+            if userInitiated { readAgainSoon = true }
+            return
+        }
         isRefreshing = true
         publish()
         let baseline = fetched
@@ -66,6 +77,10 @@ final class QuotaStore {
         isRefreshing = false
         overlay()
         publish()
+        saveCache()
+        let delay = readAgainSoon ? 2 : RefreshPlan.delay(snapshots)
+        readAgainSoon = false
+        schedule(after: delay)
     }
 
     private func integrate(_ snapshot: ProviderSnapshot, baseline: [ProviderSnapshot]) {
@@ -81,7 +96,7 @@ final class QuotaStore {
     }
 
     private func integrateCodex(_ snapshots: [ProviderSnapshot], baseline: [ProviderSnapshot]) {
-        let kept = fetched.filter { $0.id != "codex" && !$0.id.hasPrefix("codex-") }
+        let kept = fetched.filter { !QuotaStore.isCodexBatch($0) }
         fetched = mergeSnapshots(previous: baseline, fresh: kept + snapshots)
         overlay()
         publish()
@@ -174,11 +189,73 @@ final class QuotaStore {
         hidden = listed.hidden
     }
 
-    private func loop() async {
-        while !Task.isCancelled {
-            await refresh()
-            try? await Task.sleep(for: .seconds(300))
+    /// Codex cards and gateway failure cards arrive together and are replaced together.
+    nonisolated static func isCodexBatch(_ snapshot: ProviderSnapshot) -> Bool {
+        snapshot.id == "codex" || snapshot.id.hasPrefix("codex-") || snapshot.id.hasPrefix("upstream-")
+    }
+
+    /// One pending read at a time. The suspending clock does not count system sleep;
+    /// waking schedules its own read.
+    private func schedule(after seconds: TimeInterval) {
+        nextRead?.cancel()
+        nextRead = Task { [weak self] in
+            if seconds > 0 {
+                do {
+                    try await Task.sleep(for: .seconds(seconds), tolerance: .seconds(5), clock: .suspending)
+                } catch {
+                    return
+                }
+            }
+            await self?.refresh()
         }
+    }
+
+    /// Read soon. A read already under way is followed by another one, since it may have started offline.
+    private func readSoon(after seconds: TimeInterval) {
+        if isRefreshing {
+            readAgainSoon = true
+        } else {
+            schedule(after: seconds)
+        }
+    }
+
+    private func watchSystem() {
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.readSoon(after: 5) }
+        }
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { [weak self] path in
+            let up = path.status == .satisfied
+            Task { @MainActor in self?.networkChanged(up) }
+        }
+        monitor.start(queue: DispatchQueue(label: "QuotaBoard.network"))
+        pathMonitor = monitor
+    }
+
+    private func networkChanged(_ up: Bool) {
+        let wasDown = networkUp == false
+        networkUp = up
+        if up, wasDown {
+            readSoon(after: 2)
+        }
+    }
+
+    private func restoreCache() {
+        guard let cache = BoardCacheStore.load() else { return }
+        UpstreamMemory.seed(cache.upstreams)
+        fetched = cache.launchSnapshots
+        lastUpdated = cache.savedAt
+        overlay()
+        publish()
+    }
+
+    private func saveCache() {
+        let cache = BoardCache(savedAt: lastUpdated ?? Date(), snapshots: fetched, upstreams: UpstreamMemory.contents)
+        try? BoardCacheStore.save(cache)
     }
 
     private func publish() {

@@ -53,6 +53,8 @@ enum ClaudeCredentials {
     private static let clientID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
     // Rotated refresh token survives a failed keychain write for the next load() in this process.
     private static let latest = OSAllocatedUnfairLock<ClaudeOAuth?>(initialState: nil)
+    // A rate-limited refresh is not retried on every poll.
+    private static let backoff = OSAllocatedUnfairLock(initialState: RefreshBackoff())
 
     static func load() -> ClaudeOAuth? {
         let stored = newer(loadFile(), loadKeychain())
@@ -63,6 +65,9 @@ enum ClaudeCredentials {
     }
 
     static func refresh(_ oauth: ClaudeOAuth) async throws -> ClaudeOAuth {
+        if backoff.withLock({ $0.blocks() }) {
+            throw ProviderFailure.claudeRefreshLimited
+        }
         var request = URLRequest(url: URL(string: "https://console.anthropic.com/v1/oauth/token")!)
         request.httpMethod = "POST"
         request.timeoutInterval = 20
@@ -77,8 +82,13 @@ enum ClaudeCredentials {
         let (data, response) = try await URLSession.shared.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? -1
         guard status == 200 else {
-            throw refreshFailure(status: status, data: data)
+            let failure = refreshFailure(status: status, data: data)
+            if failure == .claudeRefreshLimited {
+                backoff.withLock { $0.limited() }
+            }
+            throw failure
         }
+        backoff.withLock { $0.succeeded() }
         let object = try JSONValue.object(from: data)
         guard let access = object["access_token"] as? String, !access.isEmpty else {
             throw ParseError.malformed

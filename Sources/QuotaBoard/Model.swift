@@ -1,6 +1,6 @@
 import Foundation
 
-struct QuotaWindow: Identifiable, Sendable, Equatable {
+struct QuotaWindow: Identifiable, Sendable, Equatable, Codable {
     let id: String
     let label: String
     /// 0...100, share already used.
@@ -12,7 +12,7 @@ struct QuotaWindow: Identifiable, Sendable, Equatable {
     }
 }
 
-struct BillingAnchor: Equatable, Sendable {
+struct BillingAnchor: Equatable, Sendable, Codable {
     /// Observed or chosen billing instant. A past monthly date rolls forward.
     var at: Date
     /// False means the paid period lapses on `at` and does not roll forward.
@@ -21,7 +21,7 @@ struct BillingAnchor: Equatable, Sendable {
     var manual: Bool
 }
 
-struct ProviderSnapshot: Identifiable, Sendable, Equatable {
+struct ProviderSnapshot: Identifiable, Sendable, Equatable, Codable {
     let id: String
     let name: String
     let shortName: String
@@ -50,6 +50,24 @@ struct ProviderSnapshot: Identifiable, Sendable, Equatable {
             copy.billingKey = billingKey
         }
         return copy
+    }
+
+    /// Keeps the windows of an earlier reading and says why they were not refreshed.
+    func markedStale(_ reason: String) -> ProviderSnapshot {
+        guard !windows.isEmpty else { return self }
+        return ProviderSnapshot(
+            id: id,
+            name: name,
+            shortName: shortName,
+            plan: plan,
+            windows: windows,
+            note: note,
+            error: reason,
+            isStale: true,
+            billingKey: billingKey,
+            billing: billing,
+            nameIsManual: nameIsManual
+        )
     }
 
     func renamed(_ name: String, manual: Bool) -> ProviderSnapshot {
@@ -488,9 +506,11 @@ func windowLabel(forSeconds seconds: Int) -> String {
 
 func mergeSnapshots(previous: [ProviderSnapshot], fresh: [ProviderSnapshot]) -> [ProviderSnapshot] {
     fresh.map { item in
-        guard item.windows.isEmpty, let old = previous.first(where: { $0.id == item.id }), !old.windows.isEmpty else {
-            return item
-        }
+        guard item.windows.isEmpty else { return item }
+        // A Codex card's id changes with the account count. Its billing identity does not.
+        let old = previous.first { $0.billingIdentity == item.billingIdentity && !$0.windows.isEmpty }
+            ?? previous.first { $0.id == item.id && !$0.windows.isEmpty }
+        guard let old else { return item }
         return ProviderSnapshot(
             id: item.id,
             name: item.name,

@@ -1,6 +1,7 @@
 import Foundation
+import os
 
-struct AccountReading: Sendable {
+struct AccountReading: Sendable, Codable {
     var snapshot: ProviderSnapshot
     var accountID: String?
     var userID: String?
@@ -18,6 +19,24 @@ struct AccountReading: Sendable {
         if let userID = normalized(userID) { keys.append("user:\(userID.lowercased())") }
         if let email = normalized(email)?.lowercased() { keys.append("mail:\(email)") }
         return keys
+    }
+
+    /// Identity keys plus the snapshot id, which is stable within one gateway.
+    var matchKeys: Set<String> {
+        Set(identityKeys + ["id:\(snapshot.id)"])
+    }
+
+    /// The gateway as a whole could not be read, so it reported no accounts.
+    var isSourceFailure: Bool {
+        retain && identityKeys.isEmpty && snapshot.windows.isEmpty
+    }
+
+    /// An earlier reading shown again. It loses to any live reading of the same account.
+    func stale(_ reason: String) -> AccountReading {
+        var copy = self
+        copy.snapshot = snapshot.markedStale(reason)
+        copy.freshness = 0
+        return copy
     }
 
     func normalized() -> AccountReading {
@@ -155,7 +174,7 @@ enum AccountDeduper {
             plan: plan,
             windows: best.snapshot.windows,
             note: note,
-            error: best.snapshot.windows.isEmpty ? best.snapshot.error : nil,
+            error: best.snapshot.windows.isEmpty || best.snapshot.isStale ? best.snapshot.error : nil,
             isStale: best.snapshot.isStale,
             billingKey: canonicalKey,
             billing: billing
@@ -188,6 +207,75 @@ struct UpstreamSpec: Equatable {
     var userID: String?
     var keychainService: String
     var keychainAccount: String
+
+    /// Survives a rename, so remembered accounts follow the gateway.
+    var memoryKey: String {
+        "\(kind)|\(baseURL.trimmingCharacters(in: .whitespacesAndNewlines))|\(keychainAccount)"
+    }
+}
+
+/// The last usable readings of each gateway. When a gateway cannot be read, its
+/// accounts stay on the board as stale cards instead of dropping off.
+enum UpstreamMemory {
+    private static let state = OSAllocatedUnfairLock<[String: [AccountReading]]>(initialState: [:])
+
+    static var contents: [String: [AccountReading]] {
+        state.withLock { $0 }
+    }
+
+    static func seed(_ contents: [String: [AccountReading]]) {
+        state.withLock { $0 = contents }
+    }
+
+    /// Forget gateways that left the configuration.
+    static func keep(only keys: Set<String>) {
+        state.withLock { memory in
+            memory = memory.filter { keys.contains($0.key) }
+        }
+    }
+
+    static func settle(_ key: String, fresh: [AccountReading]) -> [AccountReading] {
+        state.withLock { memory in
+            let outcome = carry(previous: memory[key] ?? [], fresh: fresh)
+            memory[key] = outcome.kept
+            return outcome.shown
+        }
+    }
+
+    /// The configuration itself could not be read: show every remembered account as stale.
+    static func everything(reason: String) -> [AccountReading] {
+        state.withLock { memory in
+            memory.keys.sorted().flatMap { memory[$0] ?? [] }.map { $0.stale(reason) }
+        }
+    }
+
+    /// `shown` is what the board receives. `kept` is what to remember: live readings,
+    /// the last good reading of an account that failed this time, and any carried card.
+    static func carry(
+        previous: [AccountReading],
+        fresh: [AccountReading]
+    ) -> (shown: [AccountReading], kept: [AccountReading]) {
+        var matched = Set<Int>()
+        var kept: [AccountReading] = []
+        for reading in fresh where !reading.isSourceFailure {
+            let keys = reading.matchKeys
+            let old = previous.indices.first { !matched.contains($0) && !keys.isDisjoint(with: previous[$0].matchKeys) }
+            if let old { matched.insert(old) }
+            if !reading.snapshot.windows.isEmpty {
+                kept.append(reading)
+            } else if let old, !previous[old].snapshot.windows.isEmpty {
+                kept.append(previous[old])
+            }
+        }
+        guard let failure = fresh.first(where: \.isSourceFailure) else {
+            return (fresh, kept)
+        }
+        let reason = failure.snapshot.error ?? "上游读取失败"
+        let carried = previous.indices
+            .filter { !matched.contains($0) && !previous[$0].snapshot.windows.isEmpty }
+            .map { previous[$0].stale(reason) }
+        return (fresh + carried, kept + carried)
+    }
 }
 
 enum UpstreamConfig {
@@ -280,12 +368,15 @@ enum UpstreamService {
     static func fetchCodex(force: Bool = false) async -> [AccountReading] {
         let loaded = UpstreamConfig.load()
         if let message = loaded.error {
-            return [failure("upstreams", message)]
+            return [failure("upstreams", message)] + UpstreamMemory.everything(reason: message)
         }
+        UpstreamMemory.keep(only: Set(loaded.specs.map(\.memoryKey)))
         guard !loaded.specs.isEmpty else { return [] }
         return await withTaskGroup(of: [AccountReading].self) { group in
             for spec in loaded.specs {
-                group.addTask { await fetch(spec, force: force) }
+                group.addTask {
+                    UpstreamMemory.settle(spec.memoryKey, fresh: await fetch(spec, force: force))
+                }
             }
             var readings: [AccountReading] = []
             for await batch in group {
