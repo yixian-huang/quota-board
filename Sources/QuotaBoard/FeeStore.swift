@@ -82,6 +82,14 @@ enum PlanCatalog {
             "ultra": 200,
             "supergrok": 30,
         ],
+        // Google AI list prices. Plain Ultra has $100 and $200 tiers, so it is absent.
+        .antigravity: [
+            "free": 0,
+            "plus": 5,
+            "pro": 20,
+            "ultra-5x": 100,
+            "ultra-20x": 200,
+        ],
     ]
 }
 

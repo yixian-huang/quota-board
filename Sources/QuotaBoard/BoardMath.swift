@@ -350,6 +350,7 @@ extension Mark.Kind {
         case .codex: "codex"
         case .cursor: "cursor"
         case .grok: "grok"
+        case .antigravity: "antigravity"
         case .board: ""
         }
     }
@@ -360,6 +361,7 @@ extension Mark.Kind {
         case "codex": .codex
         case "cursor": .cursor
         case "grok": .grok
+        case "antigravity": .antigravity
         default: nil
         }
     }

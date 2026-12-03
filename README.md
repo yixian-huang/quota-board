@@ -2,7 +2,7 @@
 
 [English](README.en.md)
 
-macOS 菜单栏里的剩余额度。读取这台机器上已经登录的 Claude、Codex、Cursor 和 Grok，也读取 `sub2api`、`new-api` 和 CPA 上的 Codex 账号。点开后是一块深色屏：每张卡显示最紧的窗口还剩多少、何时重置，以及下一次账单日。
+macOS 菜单栏里的剩余额度。读取这台机器上已经登录的 Claude、Codex、Cursor、Grok，以及正在运行的 Antigravity；也读取 `sub2api`、`new-api` 和 CPA 上的 Codex 账号。点开后是一块深色屏：每张卡显示最紧的窗口还剩多少、何时重置，以及下一次账单日。
 
 额度接口是这些客户端自己在用的接口，字段并不稳定。读数失败时，卡片沿用上次成功的结果；某个网关整个读不到时，它下面的账号也沿用上次读数。上次的读数存在 `~/Library/Caches/QuotaBoard/last-reading.json`，程序启动时先显示它，第一次刷新后替换。超过 7 天的不用。
 
@@ -43,6 +43,7 @@ log stream --level info --predicate 'subsystem == "io.github.yixian-huang.quota-
 - Codex：`$CODEX_HOME/auth.json`，默认 `~/.codex/auth.json`。本机只读这一份登录。
 - Cursor：`~/Library/Application Support/Cursor/User/globalStorage/state.vscdb` 里的 `cursorAuth/accessToken` 和 `cursorAuth/stripeMembershipType`。
 - Grok：`$GROK_HOME/auth.json`，默认 `~/.grok/auth.json`。过期时打开一次 `grok`，让它自己刷新。
+- Antigravity：本机优先读正在运行的 Antigravity.app `language_server`（`RetrieveUserQuotaSummary`）。应用没开着时读不到额度。
 
 ## 网关
 
@@ -79,8 +80,9 @@ sub2api 用管理员 API Key，放在请求头 `x-api-key`。钥匙串里如果�
 | Cursor、Grok | Plus / Premium / Super / Ultra | $8 / $30 / $100 / $200 |
 | Cursor 旧套餐 | Pro / Pro+ | $20 / $60 |
 | Grok 旧套餐 | SuperGrok | $30 |
+| Antigravity | Plus / Pro / Ultra 5x / Ultra 20x | $5 / $20 / $100 / $200 |
 
-只写着 Max 的 Claude 卡不算，因为 Max 5x 和 Max 20x 价格不同。Team、Enterprise 和按席位分档的团队套餐也没有单一月费，同样不显示。Free 按 $0。
+只写着 Max 的 Claude 卡不算，因为 Max 5x 和 Max 20x 价格不同。只写着 Ultra 的 Antigravity 卡同样不算。Team、Enterprise 和按席位分档的团队套餐也没有单一月费，同样不显示。Free 按 $0。
 
 `fees.json` 可以改掉内置价格。样例是 `fees.example.json`，把本机 Claude 标成 Max 20x 的 $200。`accounts` 的键和 `billing.json` 一样，优先于套餐价。`plans` 的键是套餐名：去掉首尾空白、转成小写、空格换成 `-`、`+` 换成 `-plus`。这里的套餐价不区分平台。数字表示美元。对象写成 `{"amount": 200, "currency": "USD"}`。
 

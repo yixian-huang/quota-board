@@ -7,6 +7,7 @@ enum Mark {
         case codex
         case cursor
         case grok
+        case antigravity
     }
 
     static func kind(for snapshot: ProviderSnapshot) -> Kind? {
@@ -15,10 +16,11 @@ enum Mark {
         if id == "cursor" || id.hasPrefix("cursor-") { return .cursor }
         if id == "grok" || id.hasPrefix("grok-") { return .grok }
         if id == "codex" || id.hasPrefix("codex-") { return .codex }
+        if id == "antigravity" || id.hasPrefix("antigravity-") { return .antigravity }
         return nil
     }
 
-    /// Board is drawn. The four platforms are the icons shipped on their own sites.
+    /// Board is drawn. The platforms are the icons shipped on their own sites.
     static func icon(_ kind: Kind, side: CGFloat, appearance: NSAppearance? = nil) -> NSImage {
         if kind == .board {
             return boardIcon(side: side)
@@ -45,6 +47,8 @@ enum Mark {
             return bundled(dark ? "cursor-dark" : "cursor") ?? bundled("cursor")
         case .grok:
             return bundled("grok")
+        case .antigravity:
+            return bundled("antigravity")
         }
     }
 

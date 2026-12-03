@@ -79,16 +79,19 @@ enum QuotaService {
             case claude(ProviderSnapshot)
             case cursor(ProviderSnapshot)
             case grok(ProviderSnapshot)
+            case antigravity(ProviderSnapshot)
             case codex([ProviderSnapshot])
         }
         return await withTaskGroup(of: Piece.self) { group in
             group.addTask { .claude(await ClaudeProvider.fetch()) }
             group.addTask { .cursor(await CursorProvider.fetch()) }
             group.addTask { .grok(await GrokProvider.fetch()) }
+            group.addTask { .antigravity(await AntigravityProvider.fetch()) }
             group.addTask { .codex(await codexSnapshots(force: force)) }
             var claude: ProviderSnapshot?
             var cursor: ProviderSnapshot?
             var grok: ProviderSnapshot?
+            var antigravity: ProviderSnapshot?
             var codexItems: [ProviderSnapshot] = []
             for await piece in group {
                 switch piece {
@@ -107,6 +110,11 @@ enum QuotaService {
                     if onUpdate != nil {
                         await MainActor.run { onUpdate?(snapshot) }
                     }
+                case let .antigravity(snapshot):
+                    antigravity = snapshot
+                    if onUpdate != nil {
+                        await MainActor.run { onUpdate?(snapshot) }
+                    }
                 case let .codex(items):
                     codexItems = items
                     if onCodex != nil {
@@ -119,6 +127,8 @@ enum QuotaService {
             ] + codexItems + [
                 cursor ?? failed("cursor", "Cursor", "Cursor", plan: nil, .http(-1, "Cursor 请求失败")),
                 grok ?? failed("grok", "Grok", "Grok", plan: nil, .http(-1, "Grok 请求失败")),
+                antigravity
+                    ?? failed("antigravity", "Antigravity", "Antigravity", plan: nil, .http(-1, "Antigravity 请求失败")),
             ]
         }
     }

@@ -2,7 +2,7 @@
 
 [中文](README.md)
 
-A macOS menu-bar app for remaining quota. It reads the Claude, Codex, Cursor, and Grok logins already on this machine, and Codex accounts on `sub2api`, `new-api`, and CPA. The panel is one dark screen: each card shows the tightest window, when it resets, and the next billing day.
+A macOS menu-bar app for remaining quota. It reads the Claude, Codex, Cursor, and Grok logins already on this machine, plus a running Antigravity app, and Codex accounts on `sub2api`, `new-api`, and CPA. The panel is one dark screen: each card shows the tightest window, when it resets, and the next billing day.
 
 The quota endpoints are the ones those clients already use. The fields are not a stable public API. A failed read keeps the last successful result on the card. When a whole gateway cannot be read, its accounts also keep their last reading. The last reading is saved to `~/Library/Caches/QuotaBoard/last-reading.json`; the app shows it at launch and replaces it after the first refresh. A file older than 7 days is ignored.
 
@@ -43,6 +43,7 @@ The screen has two pages. Quota can switch between a list and a chart. A list ca
 - Codex: `$CODEX_HOME/auth.json`, or `~/.codex/auth.json`. The local reader uses that one file.
 - Cursor: `cursorAuth/accessToken` and `cursorAuth/stripeMembershipType` in `~/Library/Application Support/Cursor/User/globalStorage/state.vscdb`.
 - Grok: `$GROK_HOME/auth.json`, or `~/.grok/auth.json`. When the login expires, open `grok` once and let it refresh the login.
+- Antigravity: prefers the running Antigravity.app `language_server` (`RetrieveUserQuotaSummary`). Quota is unavailable while the app is closed.
 
 ## Gateways
 
@@ -79,8 +80,9 @@ Remaining value uses built-in monthly USD list prices, checked around 2026-10-29
 | Cursor and Grok | Plus / Premium / Super / Ultra | $8 / $30 / $100 / $200 |
 | Legacy Cursor | Pro / Pro+ | $20 / $60 |
 | Legacy Grok | SuperGrok | $30 |
+| Antigravity | Plus / Pro / Ultra 5x / Ultra 20x | $5 / $20 / $100 / $200 |
 
-A Claude card that only says Max has no price, because Max 5x and Max 20x differ. Team, Enterprise, and per-seat team plans also have no single monthly price. Free is $0.
+A Claude card that only says Max has no price, because Max 5x and Max 20x differ. An Antigravity card that only says Ultra is the same. Team, Enterprise, and per-seat team plans also have no single monthly price. Free is $0.
 
 `fees.json` can replace a built-in price. The sample is `fees.example.json`. It marks the local Claude account as Max 20x at $200. An `accounts` key is the same account id as in `billing.json`, and it wins over the plan price. A `plans` key is the plan name trimmed, lowercased, with spaces replaced by `-` and `+` replaced by `-plus`. That override applies to every platform. A number is US dollars. An object is `{"amount": 200, "currency": "USD"}`.
 

@@ -9,10 +9,10 @@ enum SelfTest {
             if !condition { failures.append(message) }
         }
 
-        for name in ["claude", "codex", "cursor", "cursor-dark", "grok"] {
+        for name in ["claude", "codex", "cursor", "cursor-dark", "grok", "antigravity"] {
             check(ResourceBundle.shared?.url(forResource: name, withExtension: "png") != nil, "icon \(name)")
         }
-        for kind in [Mark.Kind.claude, .codex, .cursor, .grok] {
+        for kind in [Mark.Kind.claude, .codex, .cursor, .grok, .antigravity] {
             check((Mark.icon(kind, side: 16).tiffRepresentation?.count ?? 0) > 1000, "icon pixels \(kind)")
         }
 

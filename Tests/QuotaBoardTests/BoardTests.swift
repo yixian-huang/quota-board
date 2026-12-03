@@ -68,10 +68,10 @@ import Testing
     #expect(Mark.kind(for: renamedCodex) == .codex, "rename keeps codex \(String(describing: Mark.kind(for: renamedCodex)))")
     #expect(Mark.kind(for: sample("claude", "Codex", used: 1)) == .claude, "id wins over name")
     #expect(Mark.icon(.board, side: 16).size == NSSize(width: 16, height: 16), "board icon")
-    for name in ["claude", "codex", "cursor", "cursor-dark", "grok"] {
+    for name in ["claude", "codex", "cursor", "cursor-dark", "grok", "antigravity"] {
         #expect(ResourceBundle.shared?.url(forResource: name, withExtension: "png") != nil, "icon \(name)")
     }
-    for kind in [Mark.Kind.claude, .codex, .cursor, .grok] {
+    for kind in [Mark.Kind.claude, .codex, .cursor, .grok, .antigravity] {
         let icon = Mark.icon(kind, side: 16)
         #expect(icon.size == NSSize(width: 16, height: 16), "icon size \(kind)")
         #expect((icon.tiffRepresentation?.count ?? 0) > 1000, "icon pixels \(kind)")
@@ -390,6 +390,11 @@ import Testing
     #expect(catalog.price(for: boardCard("cursor", plan: "Ultra", used: 1))?.amount == 200, "cursor ultra")
     #expect(catalog.price(for: boardCard("grok", plan: "Premium", used: 1))?.amount == 30, "grok premium")
     #expect(catalog.price(for: boardCard("grok", plan: "SuperGrok", used: 1))?.amount == 30, "supergrok")
+    #expect(catalog.price(for: boardCard("antigravity", plan: "Pro", used: 1))?.amount == 20, "antigravity pro")
+    #expect(catalog.price(for: boardCard("antigravity", plan: "Plus", used: 1))?.amount == 5, "antigravity plus")
+    #expect(catalog.price(for: boardCard("antigravity", plan: "Ultra 5x", used: 1))?.amount == 100, "antigravity ultra 5x")
+    #expect(catalog.price(for: boardCard("antigravity", plan: "Ultra 20x", used: 1))?.amount == 200, "antigravity ultra 20x")
+    #expect(catalog.price(for: boardCard("antigravity", plan: "Ultra", used: 1)) == nil, "plain ultra has two prices")
     let plusOverride = FeeTable.parse(Data(#"{"plans":{"plus":1}}"#.utf8))
     #expect(plusOverride.price(for: boardCard("cursor", plan: "Plus", used: 1))?.amount == 1, "file overrides the list price")
 }

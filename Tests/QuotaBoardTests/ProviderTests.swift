@@ -92,6 +92,93 @@ import Testing
     }
 }
 
+@Test func antigravityUsage() throws {
+    let agy = try AntigravityProvider.parse(
+        Data("""
+        {
+          "response": {
+            "groups": [
+              {
+                "displayName": "Gemini Models",
+                "buckets": [
+                  {
+                    "bucketId": "gemini-weekly",
+                    "window": "weekly",
+                    "remainingFraction": 0.8,
+                    "resetTime": "2026-12-09T16:03:50Z"
+                  },
+                  {
+                    "bucketId": "gemini-5h",
+                    "window": "5h",
+                    "remainingFraction": 0.4,
+                    "resetTime": "2026-12-02T21:03:50Z"
+                  }
+                ]
+              },
+              {
+                "displayName": "Claude and GPT models",
+                "buckets": [
+                  {
+                    "bucketId": "3p-weekly",
+                    "window": "weekly",
+                    "remainingFraction": 1
+                  },
+                  {
+                    "bucketId": "3p-5h",
+                    "window": "5h",
+                    "remainingFraction": 0.9
+                  }
+                ]
+              }
+            ]
+          }
+        }
+        """.utf8),
+        plan: "Pro"
+    )
+    #expect(agy.plan == "Pro", "antigravity plan")
+    #expect(
+        agy.windows.map(\.label) == ["Gemini 5 小时", "Gemini 每周", "第三方 5 小时", "第三方 每周"],
+        "antigravity labels \(agy.windows.map(\.label))"
+    )
+    #expect(agy.tightest?.label == "Gemini 5 小时", "antigravity tightest")
+    #expect(Int(agy.tightest?.remainingPercent.rounded() ?? 0) == 40, "antigravity remaining")
+    #expect(agy.windows[0].resetsAt == JSONValue.date("2026-12-02T21:03:50Z"), "antigravity 5h reset")
+}
+
+@Test func antigravityNestedRemaining() throws {
+    let agy = try AntigravityProvider.parse(
+        Data("""
+        {
+          "groups": [
+            {
+              "displayName": "Gemini Models",
+              "buckets": [
+                {"bucketId": "gemini-weekly", "window": "weekly", "remaining": {"remainingFraction": 0.5}}
+              ]
+            }
+          ]
+        }
+        """.utf8),
+        plan: nil
+    )
+    #expect(agy.windows.map(\.label) == ["Gemini 每周"], "nested remaining label")
+    #expect(Int(agy.windows[0].usedPercent.rounded()) == 50, "nested remaining used")
+}
+
+@Test func antigravityPlanNames() {
+    #expect(AntigravityProvider.planName("Pro") == "Pro")
+    #expect(AntigravityProvider.planName("Google AI Pro") == "Pro")
+    #expect(AntigravityProvider.planName("TEAMS_TIER_PRO") == "Pro")
+    #expect(AntigravityProvider.planName("Ultra 5x") == "Ultra 5x")
+    #expect(AntigravityProvider.planName("Ultra") == "Ultra")
+    #expect(AntigravityProvider.planName("Google AI Plus") == "Plus")
+    let plan = AntigravityProvider.parsePlan(
+        Data(#"{"userStatus":{"planStatus":{"planInfo":{"planName":"Pro","teamsTier":"TEAMS_TIER_PRO"}}}}"#.utf8)
+    )
+    #expect(plan == "Pro", "userStatus plan")
+}
+
 @Test func gatewayResponses() throws {
     let local = reading(
         id: "local",
