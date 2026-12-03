@@ -103,6 +103,24 @@ enum Mark {
 }
 
 enum MenuBarTitle {
+    struct Face: Equatable {
+        var title: String
+        var kind: Mark.Kind?
+    }
+
+    /// Plain title plus optional mark. Status items render `image` + `title`
+    /// more reliably than an attributed string with an attachment.
+    static func face(
+        _ snapshots: [ProviderSnapshot],
+        now: Date = .now
+    ) -> Face {
+        guard let item = MenuTitle.item(for: snapshots, now: now) else {
+            let fallback = snapshots.contains { $0.error != nil } ? "额度不可用" : "读取中"
+            return Face(title: fallback, kind: .board)
+        }
+        return Face(title: "\(item.percent)%", kind: item.kind)
+    }
+
     static func attributed(
         _ snapshots: [ProviderSnapshot],
         now: Date = .now,
@@ -113,16 +131,13 @@ enum MenuBarTitle {
             .font: font,
             .foregroundColor: NSColor.labelColor,
         ]
-        guard let item = MenuTitle.item(for: snapshots, now: now) else {
-            let fallback = snapshots.contains { $0.error != nil } ? "额度不可用" : "读取中"
-            return NSAttributedString(string: fallback, attributes: text)
-        }
+        let face = face(snapshots, now: now)
         let title = NSMutableAttributedString()
-        if let kind = item.kind {
+        if let kind = face.kind {
             title.append(piece(Mark.icon(kind, side: 14, appearance: appearance), font: font))
             title.append(NSAttributedString(string: " ", attributes: text))
         }
-        title.append(NSAttributedString(string: "\(item.percent)%", attributes: text))
+        title.append(NSAttributedString(string: face.title, attributes: text))
         return title
     }
 

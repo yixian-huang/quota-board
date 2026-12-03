@@ -292,15 +292,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        item.isVisible = true
         item.button?.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        item.button?.imagePosition = .imageLeft
+        item.button?.imageHugsTitle = true
+        item.button?.title = "读取中"
+        item.button?.image = Mark.icon(.board, side: 14)
         item.button?.setAccessibilityLabel("Quota Board")
         item.button?.target = self
         item.button?.action = #selector(togglePopover)
         statusItem = item
-        adoptExpandedInterfaceIfAvailable()
 
+        // Creating NSHostingController collapses a freshly created status item to
+        // zero height on macOS 27. Build the panel after the bar has a real frame.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+            self?.bootAfterStatusItemReady()
+        }
+    }
+
+    private func bootAfterStatusItemReady() {
         let session = BoardSession(store: store)
         self.session = session
+        store.onChange = { [weak self] in
+            self?.renderTitle()
+            self?.session?.syncFromStore()
+        }
+        installPanel()
+        store.start()
+        renderTitle()
+        watchAnchor()
+        statusItem?.isVisible = true
+    }
+
+    private func installPanel() {
+        guard popover == nil, let session else { return }
         let panel = PanelController(session: session)
         self.panel = panel
         let popover = NSPopover()
@@ -309,21 +334,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         popover.contentViewController = panel
         popover.delegate = self
         self.popover = popover
-
         session.onChrome = { [weak self] _ in
             self?.panel?.applyChrome()
         }
         session.onHeight = { [weak self] height in
             self?.applyPanelSize(height)
         }
-
-        store.onChange = { [weak self] in
-            self?.renderTitle()
-            self?.session?.syncFromStore()
-        }
-        store.start()
-        renderTitle()
+        statusItem?.isVisible = true
         watchAnchor()
+    }
+
+    private func ensurePanel() {
+        if popover == nil { installPanel() }
     }
 
     /// A size applied during the SwiftUI update is dropped while the popover is open.
@@ -352,6 +374,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     @objc private func togglePopover() {
+        ensurePanel()
         guard let popover else { return }
         if popover.isShown {
             suppressShowFromThisClick()
@@ -479,10 +502,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func renderTitle() {
         let spoken = MenuTitle.text(for: store.snapshots)
-        statusItem?.button?.attributedTitle = MenuBarTitle.attributed(
-            store.snapshots,
-            appearance: statusItem?.button?.effectiveAppearance
-        )
+        let face = MenuBarTitle.face(store.snapshots)
+        let appearance = statusItem?.button?.effectiveAppearance
+        statusItem?.button?.image = face.kind.map { Mark.icon($0, side: 14, appearance: appearance) }
+        statusItem?.button?.title = face.title
+        statusItem?.isVisible = true
         statusItem?.button?.setAccessibilityLabel("Quota Board \(spoken)")
     }
 }
