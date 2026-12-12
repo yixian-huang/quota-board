@@ -55,8 +55,10 @@ final class BoardSession: ObservableObject {
     @Published var tip: BoardTip?
     @Published var preferredHeight: CGFloat = 480
     @Published var opensAtLogin = false
+    @Published var weeklyReminder = WeeklyReminder.enabled
     /// Login items need an app bundle. `swift run` and a bare binary hide the switch.
     let canOpenAtLogin = LoginItem.available
+    var onReminder: (() -> Void)?
 
     var onChrome: ((PanelTheme) -> Void)?
     var onHeight: ((CGFloat) -> Void)?
@@ -112,6 +114,13 @@ final class BoardSession: ObservableObject {
     func toggleOpenAtLogin() {
         float = nil
         opensAtLogin = LoginItem.toggle()
+    }
+
+    func toggleWeeklyReminder() {
+        float = nil
+        weeklyReminder.toggle()
+        UserDefaults.standard.set(weeklyReminder, forKey: WeeklyReminder.enabledKey)
+        onReminder?()
     }
 
     func panelClosed() {

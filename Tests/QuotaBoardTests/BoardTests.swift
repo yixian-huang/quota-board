@@ -4,6 +4,79 @@ import Testing
 @testable import QuotaBoard
 
 
+@Test func weeklyReminderFiresOnceInsideTwoDays() {
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let soon = now.addingTimeInterval(WeeklyReminder.lead)
+    let later = now.addingTimeInterval(WeeklyReminder.lead + 3_600)
+    let hour = now.addingTimeInterval(3_600)
+    let past = now.addingTimeInterval(-60)
+    let claude = notice("claude", "Claude", "每周", used: 65, resetsAt: soon)
+    let waiting = notice("codex", "Codex", "每周", used: 10, resetsAt: later)
+    let fiveHour = notice("cursor", "Cursor", "5 小时", used: 90, resetsAt: hour)
+    let done = notice("grok", "Grok", "每周", used: 40, resetsAt: past)
+    let opus = notice("claude-opus", "Claude", "Opus 每周", used: 80, resetsAt: hour)
+
+    let due = WeeklyReminder.due([claude, waiting, fiveHour, done, opus], now: now)
+    #expect(due.map(\.key) == [opusKey(hour), claudeKey(soon)], "only weekly windows inside two days \(due)")
+
+    let first = WeeklyReminder.plan(due: due, seen: [])
+    #expect(first.send.map(\.label) == ["Opus 每周", "每周"], "both due windows are sent once")
+
+    let again = WeeklyReminder.plan(due: due, seen: first.seen)
+    #expect(again.send.isEmpty, "the same reset is not repeated")
+
+    let fresh = WeeklyReminder.due([notice("codex", "Codex", "每周", used: 20, resetsAt: hour)], now: now)
+    let next = WeeklyReminder.plan(due: due + fresh, seen: again.seen)
+    #expect(next.send.map(\.account) == ["Codex"], "a newly due window is sent")
+
+    let one = WeeklyReminder.message(due.filter { $0.account == "Claude" && $0.label == "每周" }, now: now)
+    #expect(one.title == "Claude · 每周", "title \(one.title)")
+    #expect(one.body == "剩余 35%，2 天后重置", "body \(one.body)")
+}
+
+private func notice(_ id: String, _ name: String, _ label: String, used: Double, resetsAt: Date) -> ProviderSnapshot {
+    ProviderSnapshot(
+        id: id,
+        name: name,
+        shortName: name,
+        plan: nil,
+        windows: [QuotaWindow(id: "\(id)-w", label: label, usedPercent: used, resetsAt: resetsAt)],
+        note: nil,
+        error: nil,
+        isStale: false
+    )
+}
+
+private func opusKey(_ date: Date) -> String {
+    "claude-opus|claude-opus-w|\(Int(date.timeIntervalSince1970))"
+}
+
+private func claudeKey(_ date: Date) -> String {
+    "claude|claude-w|\(Int(date.timeIntervalSince1970))"
+}
+
+@Test func clientSitsUnderTheIconOrInTheMiddle() {
+    let visible = NSRect(x: 0, y: 0, width: 1440, height: 800)
+    let size = NSSize(width: 360, height: 480)
+    let centered = ClientPlacement.frame(size: size, anchor: nil, visible: visible)
+    #expect(centered.midX == 720 && centered.midY == 400, "centered \(centered)")
+
+    let icon = NSRect(x: 1000, y: 800, width: 64, height: 24)
+    let under = ClientPlacement.frame(size: size, anchor: icon, visible: visible)
+    #expect(under.maxY == icon.minY - ClientPlacement.gap, "under the icon \(under)")
+    #expect(abs(under.midX - icon.midX) < 0.5, "aligned \(under)")
+
+    let edge = NSRect(x: 1400, y: 800, width: 40, height: 24)
+    let shifted = ClientPlacement.frame(size: size, anchor: edge, visible: visible)
+    #expect(shifted.maxX == visible.maxX, "kept on screen \(shifted)")
+    #expect(shifted.maxY == edge.minY - ClientPlacement.gap, "still under the icon \(shifted)")
+
+    let parked = ClientPlacement.frame(size: size, around: NSPoint(x: 400, y: 500), visible: visible)
+    #expect(parked.midX == 400 && parked.midY == 500, "kept a dragged center \(parked)")
+    let low = ClientPlacement.frame(size: size, around: NSPoint(x: 400, y: 40), visible: visible)
+    #expect(low.minY == visible.minY, "stays on screen \(low)")
+}
+
 @Test func menuTitleMarksAndMerging() throws {
     let now = Date(timeIntervalSince1970: 1_750_000_000)
     let hour = now.addingTimeInterval(3_600)

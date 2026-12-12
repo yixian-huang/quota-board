@@ -1,6 +1,15 @@
 import AppKit
 import SwiftUI
 
+/// The client window is a wide board, not a menu-bar strip. Two account columns
+/// fit under a capped height; anything beyond that scrolls inside the screen.
+enum BoardMetrics {
+    static let width: CGFloat = 800
+    static let maxHeight: CGFloat = 560
+    /// Header, toolbar, footer, and the padding around them.
+    static let chrome: CGFloat = 108
+}
+
 private struct AnchorMapKey: PreferenceKey {
     static let defaultValue: [String: Anchor<CGRect>] = [:]
     static func reduce(value: inout [String: Anchor<CGRect>], nextValue: () -> [String: Anchor<CGRect>]) {
@@ -90,19 +99,21 @@ struct BoardView: View {
     }
 
     private var scrollLimit: CGFloat {
+        let room = BoardMetrics.maxHeight - BoardMetrics.chrome - heights.bus
         let screen = (NSApp.keyWindow?.screen ?? NSScreen.main)?.visibleFrame.height ?? 800
-        return max(72, screen - 48 - 108 - heights.bus)
+        return max(120, min(room, screen - 48 - BoardMetrics.chrome - heights.bus))
     }
 
     private var scrollHeight: CGFloat {
         let body = heights.body
-        if body < 1 { return min(72, scrollLimit) }
+        if body < 1 { return min(120, scrollLimit) }
         return min(body, scrollLimit)
     }
 
     private var panelHeight: CGFloat {
         let screen = (NSApp.keyWindow?.screen ?? NSScreen.main)?.visibleFrame.height ?? 800
-        return min(screen - 48, max(140, 108 + heights.bus + scrollHeight))
+        let fitted = BoardMetrics.chrome + heights.bus + scrollHeight
+        return min(screen - 48, BoardMetrics.maxHeight, max(200, fitted))
     }
 
     var body: some View {
@@ -113,7 +124,7 @@ struct BoardView: View {
             footer
         }
         .padding(EdgeInsets(top: 10, leading: 12, bottom: 8, trailing: 12))
-        .frame(width: 360, height: panelHeight)
+        .frame(width: BoardMetrics.width, height: panelHeight)
         .background { plate }
         .coordinateSpace(name: "board")
         .overlayPreferenceValue(AnchorMapKey.self) { anchors in
@@ -290,6 +301,18 @@ struct BoardView: View {
                 .foregroundStyle(palette.plateInk3)
                 .monospacedDigit()
             Spacer(minLength: 8)
+            if SummonChord.installed {
+                Text(SummonChord.label)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(palette.plateInk2)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .strokeBorder(palette.plateEdge, lineWidth: 1)
+                    )
+                    .help("快捷键：唤出或收起")
+            }
             KeyCap(title: "退出", role: .plate) { session.quit() }
         }
         .frame(height: 20)
@@ -334,7 +357,7 @@ struct BoardView: View {
 
     private func menuOrigin(_ float: BoardFloat, rect: CGRect, rows: [MenuRow], in size: CGSize) -> CGPoint {
         let height = menuHeight(rows)
-        let width: CGFloat = 168
+        let width: CGFloat = if case .look = float { 196 } else { 168 }
         let alignRight: Bool = if case .card = float { false } else { true }
         var x = alignRight ? rect.maxX - width : rect.minX
         var y = rect.maxY + 4
@@ -351,12 +374,15 @@ struct BoardView: View {
                     session.pickTheme(theme)
                 }
             }
+            rows.append(MenuRow(id: "sep", title: "", separator: true) {})
             if session.canOpenAtLogin {
-                rows.append(MenuRow(id: "sep", title: "", separator: true) {})
                 rows.append(MenuRow(id: "login", title: "登录时打开", checked: session.opensAtLogin) {
                     session.toggleOpenAtLogin()
                 })
             }
+            rows.append(MenuRow(id: "remind", title: "每周剩 2 天提醒", checked: session.weeklyReminder) {
+                session.toggleWeeklyReminder()
+            })
             return rows
         case .sort:
             return [
@@ -481,15 +507,36 @@ private struct ListBody: View {
     @ObservedObject var session: BoardSession
     @Environment(\.boardPalette) private var palette
 
+    private var columnCount: Int { session.snapshots.count > 1 ? 2 : 1 }
+
+    private var rows: [[ProviderSnapshot]] {
+        guard columnCount == 2 else { return session.snapshots.map { [$0] } }
+        var built: [[ProviderSnapshot]] = []
+        var index = 0
+        while index < session.snapshots.count {
+            let end = min(index + 2, session.snapshots.count)
+            built.append(Array(session.snapshots[index..<end]))
+            index = end
+        }
+        return built
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            ForEach(Array(session.snapshots.enumerated()), id: \.element.id) { index, snapshot in
-                if index > 0 {
-                    Groove(dark: palette.sGroove, light: palette.sGrooveHi)
+            if !session.snapshots.isEmpty {
+                VStack(spacing: 12) {
+                    ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                        HStack(alignment: .top, spacing: 12) {
+                            ForEach(row) { snapshot in
+                                accountTile(snapshot)
+                            }
+                            if row.count < columnCount {
+                                Color.clear.frame(maxWidth: .infinity)
+                            }
+                        }
+                    }
                 }
-                AccountCard(session: session, snapshot: snapshot)
-                    .padding(.top, index == 0 ? 10 : 14)
-                    .padding(.bottom, lastCard(index) ? 10 : 14)
+                .padding(10)
             }
             if !session.hidden.isEmpty {
                 if !session.snapshots.isEmpty {
@@ -498,13 +545,20 @@ private struct ListBody: View {
                 hiddenBlock
                     .padding(.top, session.snapshots.isEmpty ? 10 : 14)
                     .padding(.bottom, 10)
+                    .padding(.horizontal, 10)
             }
         }
-        .padding(.horizontal, 10)
     }
 
-    private func lastCard(_ index: Int) -> Bool {
-        index == session.snapshots.count - 1 && session.hidden.isEmpty
+    private func accountTile(_ snapshot: ProviderSnapshot) -> some View {
+        AccountCard(session: session, snapshot: snapshot)
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .background(palette.well, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(palette.sLine, lineWidth: 1)
+            )
     }
 
     private var hiddenBlock: some View {
@@ -1333,7 +1387,7 @@ final class PanelController: NSHostingController<BoardView> {
         self.session = session
         super.init(rootView: BoardView(session: session))
         sizingOptions = [.preferredContentSize]
-        preferredContentSize = NSSize(width: 360, height: 480)
+        preferredContentSize = NSSize(width: BoardMetrics.width, height: 480)
     }
 
     @available(*, unavailable)
@@ -1366,30 +1420,34 @@ final class PanelController: NSHostingController<BoardView> {
     }
 
     func applyChrome() {
-        let appearance: NSAppearance?
-        let dark: Bool
-        switch session.theme {
-        case .system:
-            appearance = nil
-            dark = view.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        case .light:
-            appearance = NSAppearance(named: .aqua)
-            dark = false
-        case .dark:
-            appearance = NSAppearance(named: .darkAqua)
-            dark = true
+        let appearance: NSAppearance? = switch session.theme {
+        case .system: nil
+        case .light: NSAppearance(named: .aqua)
+        case .dark: NSAppearance(named: .darkAqua)
         }
         if view.appearance?.name != appearance?.name {
             view.appearance = appearance
         }
-        view.window?.backgroundColor = BoardPalette.windowBackground(dark: dark)
+        // The plate draws the rounded card. A filled window background would square the corners.
+        view.window?.isOpaque = false
+        view.window?.backgroundColor = .clear
     }
+
+    /// Escape closes a menu first. A bare escape dismisses the board, except while
+    /// a field editor is open, where it belongs to that field.
+    var onEscape: (() -> Void)?
 
     private func installEscape() {
         guard escapeMonitor == nil else { return }
         escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard event.keyCode == 53 else { return event }
-            let consumed = MainActor.assumeIsolated { self?.session.consumeEscape() ?? false }
+            let consumed = MainActor.assumeIsolated { () -> Bool in
+                guard let self else { return false }
+                if self.session.consumeEscape() { return true }
+                if self.view.window?.firstResponder is NSTextView { return false }
+                self.onEscape?()
+                return true
+            }
             return consumed ? nil : event
         }
     }

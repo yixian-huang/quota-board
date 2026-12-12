@@ -1,5 +1,6 @@
 import AppKit
 import Network
+import UserNotifications
 
 private nonisolated(unsafe) var retainedDelegate: AppDelegate?
 
@@ -274,20 +275,27 @@ final class QuotaStore {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate {
     let store = QuotaStore()
     private var statusItem: NSStatusItem?
-    private var popover: NSPopover?
+    private var client: ClientPanel?
+    private let summonKey = SummonKey()
+    private let reminders = ReminderCoordinator()
+    private let noticePresenter = NoticePresenter()
     private var panel: PanelController?
     private var session: BoardSession?
     private var endingExpandedInterface = false
     private var anchorWasVisible = false
     private var retractScheduled = false
+    /// Coalesces the icon reassignment until a Thaw fold stops resizing the item.
+    private var menuIconRestore: DispatchWorkItem?
+    private var menuIconWasShown = false
+    private var menuIconWidth: CGFloat = 0
     private var panelSizeGeneration = 0
     private var anchorObservers: [NSObjectProtocol] = []
     private weak var watchedAnchor: NSWindow?
-    /// The click that dismisses a transient popover is delivered again as the
-    /// button action, or as a new expanded-interface session. Ignore shows briefly.
+    /// The click that dismisses the board is delivered again as the button
+    /// action, or as a new expanded-interface session. Ignore shows briefly.
     private var suppressShowUntil: TimeInterval = 0
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -298,10 +306,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         item.button?.imageHugsTitle = true
         item.button?.title = "读取中"
         item.button?.image = Mark.icon(.board, side: 14)
+        item.button?.toolTip = "Quota Board（\(SummonChord.label)）"
         item.button?.setAccessibilityLabel("Quota Board")
         item.button?.target = self
         item.button?.action = #selector(togglePopover)
         statusItem = item
+        if NoticeSupport.available {
+            noticePresenter.onOpen = { [weak self] in self?.showClient() }
+            UNUserNotificationCenter.current().delegate = noticePresenter
+        }
 
         // Creating NSHostingController collapses a freshly created status item to
         // zero height on macOS 27. Build the panel after the bar has a real frame.
@@ -316,6 +329,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         store.onChange = { [weak self] in
             self?.renderTitle()
             self?.session?.syncFromStore()
+            self?.reminders.consider(self?.store.snapshots ?? [])
+        }
+        session.onReminder = { [weak self] in
+            self?.reminders.consider(self?.store.snapshots ?? [])
         }
         installPanel()
         store.start()
@@ -325,15 +342,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     private func installPanel() {
-        guard popover == nil, let session else { return }
-        let panel = PanelController(session: session)
-        self.panel = panel
-        let popover = NSPopover()
-        popover.behavior = .transient
-        popover.animates = true
-        popover.contentViewController = panel
-        popover.delegate = self
-        self.popover = popover
+        guard client == nil, let session else { return }
+        summonKey.onPress = { [weak self] in
+            self?.toggleClient(fromPointer: false)
+        }
+        summonKey.install()
+        let client = ClientPanel(session: session)
+        client.statusItemRect = { [weak self] in
+            self?.statusItemScreenRect()
+        }
+        client.onDismiss = { [weak self] fromPointer in
+            self?.clientDidDismiss(fromPointer: fromPointer)
+        }
+        self.client = client
+        panel = client.controller
+        panel?.onEscape = { [weak self] in
+            self?.closeClient()
+        }
         session.onChrome = { [weak self] _ in
             self?.panel?.applyChrome()
         }
@@ -345,26 +370,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     private func ensurePanel() {
-        if popover == nil { installPanel() }
+        if client == nil { installPanel() }
     }
 
-    /// A size applied during the SwiftUI update is dropped while the popover is open.
+    /// A size applied during the SwiftUI update is dropped while the board is open.
     /// The generation skips a stale retry when a newer height is already queued.
     private func applyPanelSize(_ height: CGFloat) {
         panelSizeGeneration += 1
         let generation = panelSizeGeneration
-        let size = NSSize(width: 360, height: height)
-        panel?.preferredContentSize = size
-        popover?.contentSize = size
+        let size = NSSize(width: BoardMetrics.width, height: height)
+        client?.apply(size: size)
         DispatchQueue.main.async { [weak self] in
             guard let self, self.panelSizeGeneration == generation else { return }
-            self.panel?.preferredContentSize = size
-            self.popover?.contentSize = size
+            self.client?.apply(size: size)
         }
     }
 
-    func popoverDidClose(_ notification: Notification) {
-        suppressShowFromThisClick()
+    private func clientDidDismiss(fromPointer: Bool) {
+        if fromPointer { suppressShowFromThisClick() }
         statusItem?.button?.highlight(false)
         session?.panelClosed()
         anchorWasVisible = false
@@ -374,16 +397,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     @objc private func togglePopover() {
+        toggleClient(fromPointer: true)
+    }
+
+    private func toggleClient(fromPointer: Bool) {
         ensurePanel()
-        guard let popover else { return }
-        if popover.isShown {
-            suppressShowFromThisClick()
-            closePopover(animated: true)
+        guard let client else { return }
+        if client.isShown {
+            if fromPointer { suppressShowFromThisClick() }
+            closeClient()
             cancelExpandedInterfaceSession()
             return
         }
         guard !showSuppressed else { return }
-        showPopover()
+        showClient()
     }
 
     /// macOS 27 asks the delegate to present an expanded interface, but folding
@@ -398,41 +425,86 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     @objc(statusItem:didBeginExpandedInterfaceSession:)
     func statusItem(_ statusItem: NSStatusItem, didBeginExpandedInterfaceSession session: NSObject) {
         guard !showSuppressed else { return }
-        showPopover()
+        showClient()
     }
 
     @objc(statusItemDidEndExpandedInterfaceSession:animated:)
-    func statusItemDidEndExpandedInterfaceSession(_ statusItem: NSStatusItem, animated: Bool) {
-        closePopover(animated: animated)
+    func statusItemDidEndExpandedInterfaceSession(_ statusItem: NSStatusItem, animated _: Bool) {
+        closeClient()
     }
 
-    private func showPopover() {
-        guard let button = statusItem?.button, let popover, !popover.isShown else { return }
+    private func showClient() {
+        ensurePanel()
+        guard let client, !client.isShown else { return }
         anchorWasVisible = anchorIsShown()
         session?.panelOpened()
-        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-        button.highlight(true)
+        client.show(anchor: anchorWasVisible ? statusItemScreenRect() : nil)
+        statusItem?.button?.highlight(true)
         watchAnchor()
     }
 
+    private func statusItemScreenRect() -> NSRect? {
+        guard let button = statusItem?.button, let window = button.window else { return nil }
+        return window.convertToScreen(button.convert(button.bounds, to: nil))
+    }
+
     private func watchAnchor() {
-        guard let window = statusItem?.button?.window else { return }
+        guard let button = statusItem?.button else { return }
+        button.postsFrameChangedNotifications = true
+        guard let window = button.window else { return }
         if watchedAnchor === window, !anchorObservers.isEmpty { return }
         for token in anchorObservers {
             NotificationCenter.default.removeObserver(token)
         }
         anchorObservers.removeAll()
         watchedAnchor = window
-        for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didMoveNotification] {
-            let token = NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.retractIfAnchorHidden() }
+        let signals: [(Notification.Name, AnyObject)] = [
+            (NSWindow.didChangeOcclusionStateNotification, window),
+            (NSWindow.didMoveNotification, window),
+            (NSWindow.didResizeNotification, window),
+            (NSView.frameDidChangeNotification, button),
+        ]
+        for (name, object) in signals {
+            let token = NotificationCenter.default.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.anchorGeometryChanged() }
             }
             anchorObservers.append(token)
         }
     }
 
+    /// Thaw and the macOS 27 overflow fold the status item through a narrow width.
+    /// `imageHugsTitle` keeps the image rect from that pass until `image` is
+    /// assigned again, and a non-template logo is not redrawn on a pure move.
+    private func anchorGeometryChanged() {
+        retractIfAnchorHidden()
+        let shown = anchorIsShown()
+        let width = statusItem?.button?.bounds.width ?? 0
+        let becameShown = shown && !menuIconWasShown
+        let widened = shown && width > menuIconWidth + 0.5
+        menuIconWasShown = shown
+        menuIconWidth = width
+        if client?.isShown == true, anchorWasVisible, shown, let anchor = statusItemScreenRect() {
+            client?.follow(anchor: anchor)
+        }
+        guard becameShown || widened else { return }
+        scheduleMenuIconRestore()
+    }
+
+    private func scheduleMenuIconRestore() {
+        menuIconRestore?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.menuIconRestore = nil
+            guard self.anchorIsShown() else { return }
+            self.applyMenuFace()
+        }
+        menuIconRestore = work
+        // The last move notification can still be mid-fold. Assign after it stops.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
+    }
+
     private func retractIfAnchorHidden() {
-        guard popover?.isShown == true else { return }
+        guard client?.isShown == true else { return }
         if anchorIsShown() {
             anchorWasVisible = true
             return
@@ -443,9 +515,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.retractScheduled = false
-            guard self.popover?.isShown == true, !self.anchorIsShown() else { return }
+            guard self.client?.isShown == true, !self.anchorIsShown() else { return }
             self.anchorWasVisible = false
-            self.closePopover(animated: true)
+            self.closeClient()
             self.cancelExpandedInterfaceSession()
         }
     }
@@ -470,13 +542,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         return [NSRect(x: screen.frame.minX, y: screen.frame.maxY - height, width: screen.frame.width, height: height)]
     }
 
-    private func closePopover(animated: Bool) {
-        guard let popover, popover.isShown else { return }
+    private func closeClient() {
+        guard client?.isShown == true else { return }
         endingExpandedInterface = true
-        let previous = popover.animates
-        popover.animates = animated
-        popover.close()
-        popover.animates = previous
+        client?.hide()
         endingExpandedInterface = false
     }
 
@@ -502,11 +571,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func renderTitle() {
         let spoken = MenuTitle.text(for: store.snapshots)
-        let face = MenuBarTitle.face(store.snapshots)
-        let appearance = statusItem?.button?.effectiveAppearance
-        statusItem?.button?.image = face.kind.map { Mark.icon($0, side: 14, appearance: appearance) }
-        statusItem?.button?.title = face.title
+        applyMenuFace()
         statusItem?.isVisible = true
         statusItem?.button?.setAccessibilityLabel("Quota Board \(spoken)")
+    }
+
+    /// A new image is required. Assigning the same object does not make
+    /// `imageHugsTitle` rebuild a rect it computed at zero width.
+    private func applyMenuFace() {
+        guard let button = statusItem?.button else { return }
+        let face = MenuBarTitle.face(store.snapshots)
+        button.image = face.kind.map { Mark.icon($0, side: 14, appearance: button.effectiveAppearance) }
+        button.title = face.title
+        button.needsDisplay = true
     }
 }
