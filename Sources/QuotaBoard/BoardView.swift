@@ -117,11 +117,17 @@ struct BoardView: View {
     }
 
     var body: some View {
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            boardBody(now: context.date)
+        }
+    }
+
+    private func boardBody(now: Date) -> some View {
         VStack(spacing: 8) {
             header
             toolbar
-            screen
-            footer
+            screen(now: now)
+            footer(now: now)
         }
         .padding(EdgeInsets(top: 10, leading: 12, bottom: 8, trailing: 12))
         .frame(width: BoardMetrics.width, height: panelHeight)
@@ -227,7 +233,7 @@ struct BoardView: View {
         .frame(height: 24)
     }
 
-    private var screen: some View {
+    private func screen(now: Date) -> some View {
         VStack(spacing: 0) {
             if let busTotal {
                 BusHeader(total: busTotal)
@@ -237,7 +243,7 @@ struct BoardView: View {
                     }
             }
             ScrollView {
-                screenBody
+                screenBody(now: now)
                     .background(GeometryReader { proxy in
                         Color.clear.preference(
                             key: ScrollOffsetKey.self,
@@ -249,7 +255,7 @@ struct BoardView: View {
         }
         .background {
             MeasureHeight(cache: bodyProbe, onChange: rememberBody) {
-                screenBody
+                screenBody(now: now)
                     .environment(\.boardMeasuring, true)
             }
             .hidden()
@@ -278,7 +284,7 @@ struct BoardView: View {
             }
     }
 
-    @ViewBuilder private var screenBody: some View {
+    @ViewBuilder private func screenBody(now: Date) -> some View {
         if session.page == .resets {
             ResetsPlaceholder()
         } else if session.snapshots.isEmpty && session.hidden.isEmpty {
@@ -287,16 +293,16 @@ struct BoardView: View {
                 scanning: session.refreshing && !reduceMotion
             )
         } else if session.viewMode == .chart {
-            ChartBody(session: session)
+            ChartBody(session: session, now: now)
         } else {
-            ListBody(session: session)
+            ListBody(session: session, now: now)
         }
     }
 
-    private var footer: some View {
+    private func footer(now: Date) -> some View {
         let date = session.page == .quota ? session.lastUpdated : session.feed.updated
         return HStack(spacing: 8) {
-            Text(date.map { Format.updated($0) } ?? "等待第一次读取")
+            Text(date.map { Format.updated($0, now: now) } ?? "等待第一次读取")
                 .font(.system(size: 11))
                 .foregroundStyle(palette.plateInk3)
                 .monospacedDigit()
@@ -505,6 +511,7 @@ private struct BusHeader: View {
 
 private struct ListBody: View {
     @ObservedObject var session: BoardSession
+    var now: Date
     @Environment(\.boardPalette) private var palette
 
     private var columnCount: Int { session.snapshots.count > 1 ? 2 : 1 }
@@ -528,7 +535,7 @@ private struct ListBody: View {
                     ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                         HStack(alignment: .top, spacing: 12) {
                             ForEach(row) { snapshot in
-                                accountTile(snapshot)
+                                accountTile(snapshot, now: now)
                             }
                             if row.count < columnCount {
                                 Color.clear.frame(maxWidth: .infinity)
@@ -550,8 +557,8 @@ private struct ListBody: View {
         }
     }
 
-    private func accountTile(_ snapshot: ProviderSnapshot) -> some View {
-        AccountCard(session: session, snapshot: snapshot)
+    private func accountTile(_ snapshot: ProviderSnapshot, now: Date) -> some View {
+        AccountCard(session: session, snapshot: snapshot, now: now)
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .topLeading)
             .background(palette.well, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
@@ -588,6 +595,7 @@ private struct ListBody: View {
 private struct AccountCard: View {
     @ObservedObject var session: BoardSession
     var snapshot: ProviderSnapshot
+    var now: Date
     @Environment(\.boardPalette) private var palette
     @Environment(\.boardMeasuring) private var measuring
 
@@ -605,7 +613,7 @@ private struct AccountCard: View {
                 SignalRow(kind: .fault, text: error)
             } else {
                 if !snapshot.windows.isEmpty {
-                    DialView(windows: snapshot.windows)
+                    DialView(windows: snapshot.windows, now: now)
                 }
                 if let note = snapshot.note, !note.isEmpty {
                     Text(note)
@@ -683,10 +691,11 @@ private struct AccountCard: View {
 private struct DialView: View {
     @Environment(\.boardPalette) private var palette
     var windows: [QuotaWindow]
+    var now: Date
 
     private var showsPercent: Bool { windows.count > 1 }
     private var spans: [ResetSpan] {
-        ResetLayout.spans(windows) { Format.shortReset($0) }
+        ResetLayout.spans(windows) { Format.shortReset($0, now: now) }
     }
 
     var body: some View {
@@ -814,6 +823,7 @@ private struct BillingEditor: View {
 
 private struct ChartBody: View {
     @ObservedObject var session: BoardSession
+    var now: Date
     @Environment(\.boardPalette) private var palette
 
     private let band: CGFloat = 174
@@ -824,8 +834,8 @@ private struct ChartBody: View {
             if !session.snapshots.isEmpty {
                 bridge
                     .padding(.top, 10)
-                if TimelineMath.hasFutureReset(session.snapshots) {
-                    TimelineBody(session: session)
+                if TimelineMath.hasFutureReset(session.snapshots, now: now) {
+                    TimelineBody(session: session, now: now)
                 }
             }
             if !session.hidden.isEmpty {
@@ -850,7 +860,7 @@ private struct ChartBody: View {
                     scaleGutter
                         .frame(width: 22, height: band)
                     ForEach(session.snapshots) { snapshot in
-                        StripColumn(session: session, snapshot: snapshot, band: band)
+                        StripColumn(session: session, snapshot: snapshot, band: band, now: now)
                             .frame(width: column)
                     }
                 }
@@ -909,6 +919,7 @@ private struct StripColumn: View {
     @ObservedObject var session: BoardSession
     var snapshot: ProviderSnapshot
     var band: CGFloat
+    var now: Date
     @Environment(\.boardPalette) private var palette
     @Environment(\.boardMeasuring) private var measuring
     @Environment(\.isFocused) private var focused
@@ -933,7 +944,7 @@ private struct StripColumn: View {
                 }
                 MeterBar(remaining: best?.remainingPercent ?? 0, tone: tone, vertical: true)
                     .padding(.bottom, 2)
-                Text(best.flatMap { window in window.resetsAt.map { BoardFormat.briefReset($0) } } ?? (best == nil ? "" : "—"))
+                Text(best.flatMap { window in window.resetsAt.map { BoardFormat.briefReset($0, now: now) } } ?? (best == nil ? "" : "—"))
                     .font(.system(size: 10, design: .monospaced))
                     .foregroundStyle(palette.ink2)
                     .lineLimit(1)
@@ -999,6 +1010,7 @@ private struct StripColumn: View {
 
 private struct TimelineBody: View {
     @ObservedObject var session: BoardSession
+    var now: Date
     @Environment(\.boardPalette) private var palette
 
     var body: some View {
@@ -1011,7 +1023,7 @@ private struct TimelineBody: View {
                 ZStack(alignment: .topLeading) {
                     VStack(spacing: 0) {
                         ForEach(session.snapshots) { snapshot in
-                            TimelineLane(session: session, snapshot: snapshot)
+                            TimelineLane(session: session, snapshot: snapshot, now: now)
                         }
                     }
                     laneGrid
@@ -1066,13 +1078,14 @@ private struct TimelineBody: View {
 private struct TimelineLane: View {
     @ObservedObject var session: BoardSession
     var snapshot: ProviderSnapshot
+    var now: Date
     @Environment(\.boardPalette) private var palette
     @Environment(\.boardMeasuring) private var measuring
     @Environment(\.isFocused) private var focused
     @State private var hovered = false
 
     private var tipID: String { "lane-\(snapshot.id)" }
-    private var dots: [TimelineMath.Dot] { TimelineMath.dots(snapshot.windows) }
+    private var dots: [TimelineMath.Dot] { TimelineMath.dots(snapshot.windows, now: now) }
 
     var body: some View {
         HStack(spacing: 8) {
@@ -1108,8 +1121,8 @@ private struct TimelineLane: View {
     }
 
     private var nextLabel: String {
-        guard let date = snapshot.windows.compactMap(\.resetsAt).filter({ $0 > Date() }).min() else { return "" }
-        return BoardFormat.briefReset(date)
+        guard let date = snapshot.windows.compactMap(\.resetsAt).filter({ $0 > now }).min() else { return "" }
+        return BoardFormat.briefReset(date, now: now)
     }
 
     @ViewBuilder private var track: some View {

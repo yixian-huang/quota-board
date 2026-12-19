@@ -79,16 +79,23 @@ final class BoardSession: ObservableObject {
         if UserDefaults.standard.string(forKey: Defaults.view) == BoardViewMode.chart.rawValue {
             viewMode = .chart
         }
-        fees = FeeStore.load()
     }
 
     func syncFromStore() {
-        snapshots = store.snapshots
-        hidden = store.hidden
-        refreshing = store.isRefreshing
-        lastUpdated = store.lastUpdated
-        sort = store.sort
-        fees = FeeStore.load()
+        let nextSnapshots = store.snapshots
+        if snapshots != nextSnapshots { snapshots = nextSnapshots }
+
+        let nextHidden = store.hidden
+        if hidden != nextHidden { hidden = nextHidden }
+
+        let nextRefreshing = store.isRefreshing
+        if refreshing != nextRefreshing { refreshing = nextRefreshing }
+
+        let nextLastUpdated = store.lastUpdated
+        if lastUpdated != nextLastUpdated { lastUpdated = nextLastUpdated }
+
+        let nextSort = store.sort
+        if sort != nextSort { sort = nextSort }
     }
 
     func reportHeight(_ height: CGFloat) {
