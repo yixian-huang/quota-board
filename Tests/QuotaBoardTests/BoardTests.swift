@@ -552,3 +552,11 @@ private func claudeKey(_ date: Date) -> String {
     #expect(FeedLogic.upcomingCount(parsed.items, snapshots: [claude, pro], now: now) == 2, "badge counts notices that hit a visible account")
     #expect(FeedLogic.upcomingCount(parsed.items, snapshots: [bare], now: now) == 0, "hidden or unmatched accounts do not badge")
 }
+
+@Test func upstreamEndpointKeepsPlainHTTPLocalOnly() {
+    #expect(UpstreamHTTP.endpoint("https://gateway.example", "/v1/usage")?.absoluteString == "https://gateway.example/v1/usage")
+    #expect(UpstreamHTTP.endpoint("http://localhost:8080/", "/v1/usage")?.absoluteString == "http://localhost:8080/v1/usage")
+    #expect(UpstreamHTTP.endpoint("http://127.0.0.1:8080", "/v1/usage")?.absoluteString == "http://127.0.0.1:8080/v1/usage")
+    #expect(UpstreamHTTP.endpoint("http://gateway.example", "/v1/usage") == nil)
+    #expect(UpstreamHTTP.endpoint("ftp://gateway.example", "/v1/usage") == nil)
+}

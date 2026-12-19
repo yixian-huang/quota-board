@@ -338,26 +338,36 @@ enum KeychainSecret {
     }
 
     static func update(service: String, account: String, password: String) -> Bool {
-        run([
+        let input = Data("\(password)\n\(password)\n".utf8)
+        return run([
             "add-generic-password", "-U",
             "-s", service,
             "-a", account,
-            "-w", password,
-        ]) != nil
+            // Keep the secret out of argv. With -w as the final option,
+            // security reads and confirms it from standard input.
+            "-w",
+        ], input: input) != nil
     }
 
-    private static func run(_ arguments: [String]) -> String? {
+    private static func run(_ arguments: [String], input: Data? = nil) -> String? {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/security")
         process.arguments = arguments
         let output = Pipe()
+        let inputPipe = input.map { _ in Pipe() }
         process.standardOutput = output
-        process.standardError = Pipe()
+        process.standardError = output
+        process.standardInput = inputPipe
         do {
             try process.run()
         } catch {
             return nil
         }
+        if let input, let inputPipe {
+            inputPipe.fileHandleForWriting.write(input)
+            inputPipe.fileHandleForWriting.closeFile()
+        }
+        let data = output.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
         guard process.terminationStatus == 0 else {
             // Never log the arguments: an update carries the secret.
@@ -370,7 +380,7 @@ enum KeychainSecret {
             }
             return nil
         }
-        return String(data: output.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)
+        return String(data: data, encoding: .utf8)
     }
 }
 
@@ -431,8 +441,8 @@ enum UpstreamHTTP {
         let trimmed = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard var components = URLComponents(string: trimmed),
               let scheme = components.scheme?.lowercased(),
-              scheme == "https" || scheme == "http",
-              components.host != nil
+              let host = components.host?.lowercased(),
+              scheme == "https" || (scheme == "http" && ["localhost", "127.0.0.1", "::1"].contains(host))
         else { return nil }
         if components.path.hasSuffix("/") {
             components.path.removeLast()
