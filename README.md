@@ -55,7 +55,7 @@ log stream --level info --predicate 'subsystem == "io.github.yixian-huang.quota-
 
 配置放在 `~/.quota-board/upstreams.json`。样例是仓库里的 `upstreams.example.json`。环境变量 `QUOTA_BOARD_UPSTREAMS` 可以指向另一份文件。
 
-`baseURL` 填站点根地址。`kind` 是 `sub2api`、`new-api` 或 `cpa`。`new-api` 必须写 `userID`。钥匙串服务名默认 `quota-board`，可以用 `keychainService` 换掉。
+`baseURL` 填站点根地址，可含路径前缀，不能带查询参数或片段。`kind` 是 `sub2api`、`new-api` 或 `cpa`。`new-api` 必须写 `userID`。钥匙串服务名默认 `quota-board`，可以用 `keychainService` 换掉。
 
 管理凭证放进钥匙串，不写进配置文件。下面的命令会提示输入密码：
 
@@ -66,6 +66,8 @@ security add-generic-password -U -s quota-board -a cpa -w
 ```
 
 sub2api 用管理员 API Key，放在请求头 `x-api-key`。钥匙串里如果仍是管理员 JWT，则放进 `Authorization: Bearer`。两种凭证只发其中一种。new-api 用管理员访问令牌，CPA 用管理密钥。程序只请求账号列表和用量。
+
+每次刷新最多从每个 sub2api 或 new-api 网关读取 20 页，每页 100 条。遇到重复页、后续请求失败或达到上限仍未读完时，面板显示已读到的用量，缺失账号沿用上次读数并标为过期。
 
 同一份订阅如果同时出现在本机和这些网关里，面板只留一张卡。本机登录和 new-api 的读数优先于 sub2api，再其次是 CPA。
 

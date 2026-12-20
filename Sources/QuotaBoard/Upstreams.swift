@@ -388,14 +388,16 @@ enum UpstreamService {
     static func fetchCodex(force: Bool = false) async -> [AccountReading] {
         let loaded = UpstreamConfig.load()
         if let message = loaded.error {
-            return [failure("upstreams", message)] + UpstreamMemory.everything(reason: message)
+            return [upstreamFailure("upstreams", message)] + UpstreamMemory.everything(reason: message)
         }
         UpstreamMemory.keep(only: Set(loaded.specs.map(\.memoryKey)))
         guard !loaded.specs.isEmpty else { return [] }
         return await withTaskGroup(of: [AccountReading].self) { group in
             for spec in loaded.specs {
                 group.addTask {
-                    UpstreamMemory.settle(spec.memoryKey, fresh: await fetch(spec, force: force))
+                    let fresh = await fetch(spec, force: force)
+                    guard !Task.isCancelled else { return [] }
+                    return UpstreamMemory.settle(spec.memoryKey, fresh: fresh)
                 }
             }
             var readings: [AccountReading] = []
@@ -408,7 +410,7 @@ enum UpstreamService {
 
     private static func fetch(_ spec: UpstreamSpec, force: Bool) async -> [AccountReading] {
         guard let secret = KeychainSecret.password(service: spec.keychainService, account: spec.keychainAccount) else {
-            return [failure(spec.name, "\(spec.name) 未配置管理凭证")]
+            return [upstreamFailure(spec.name, "\(spec.name) 未配置管理凭证")]
         }
         switch spec.kind {
         case "sub2api":
@@ -418,21 +420,8 @@ enum UpstreamService {
         case "cpa":
             return await CPACodex.fetch(spec: spec, secret: secret)
         default:
-            return [failure(spec.name, "\(spec.name) 的上游类型无法识别")]
+            return [upstreamFailure(spec.name, "\(spec.name) 的上游类型无法识别")]
         }
-    }
-
-    private static func failure(_ name: String, _ message: String) -> AccountReading {
-        AccountReading(
-            snapshot: failed("upstream-\(name)", name, name, plan: nil, .http(-1, message)),
-            accountID: nil,
-            userID: nil,
-            email: nil,
-            freshness: 0,
-            label: name,
-            source: name,
-            retain: true
-        )
     }
 }
 
@@ -440,8 +429,10 @@ enum UpstreamHTTP {
     static func endpoint(_ baseURL: String, _ path: String) -> URL? {
         let trimmed = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard var components = URLComponents(string: trimmed),
+              components.query == nil, components.fragment == nil,
               let scheme = components.scheme?.lowercased(),
               let host = components.host?.lowercased(),
+              !host.isEmpty,
               scheme == "https" || (scheme == "http" && ["localhost", "127.0.0.1", "::1"].contains(host))
         else { return nil }
         if components.path.hasSuffix("/") {
@@ -458,7 +449,7 @@ enum UpstreamHTTP {
 }
 
 enum Sub2APICodex {
-    struct Account {
+    struct Account: Identifiable {
         var id: Int
         var name: String?
         var accountID: String?
@@ -470,87 +461,35 @@ enum Sub2APICodex {
         var subscriptionExpiresAt: Date?
     }
 
-    struct Page {
-        var accounts: [Account]
-        var total: Int
-        var rawCount: Int
+    typealias Post = @Sendable (URL, [String: String], Data) async throws -> (Int, Data)
+
+    static func fetch(
+        spec: UpstreamSpec, secret: String, force: Bool = false,
+        get: UpstreamPagination.Get = HTTP.get, post: Post = HTTP.post
+    ) async -> [AccountReading] {
+        await UpstreamPagination.fetch(
+            spec: spec, headers: authHeaders(secret), listName: "账号",
+            path: { "/api/v1/admin/accounts?platform=openai&type=oauth&page=\($0)&page_size=\($1)" },
+            get: get, parse: parsePage
+        ) { accounts in
+            await usage(spec: spec, secret: secret, accounts: accounts, force: force, post: post)
+        }
     }
 
-    static func fetch(spec: UpstreamSpec, secret: String, force: Bool = false) async -> [AccountReading] {
-        var page = 1
-        var accounts: [Account] = []
-        var tail: String?
-        var truncated = false
-        while page <= 20 {
-            guard let url = UpstreamHTTP.endpoint(
-                spec.baseURL,
-                "/api/v1/admin/accounts?platform=openai&type=oauth&page=\(page)&page_size=100"
-            ) else {
-                tail = "\(spec.name) 地址无法解析"
-                break
-            }
-            let status: Int
-            let data: Data
-            do {
-                (status, data) = try await HTTP.get(url, headers: authHeaders(secret))
-            } catch {
-                tail = "\(spec.name) 用量读取失败"
-                break
-            }
-            guard status == 200 else {
-                tail = UpstreamHTTP.message(status: status, name: spec.name)
-                break
-            }
-            guard let parsed = try? parsePage(data) else {
-                tail = "\(spec.name) 账号列表无法解析"
-                break
-            }
-            accounts.append(contentsOf: parsed.accounts)
-            let more = parsed.rawCount == 100 && page * 100 < parsed.total
-            if more, page < 20 {
-                page += 1
-                continue
-            }
-            truncated = more && page == 20
-            break
-        }
-        if accounts.isEmpty {
-            if let tail {
-                return [upstreamFailure(spec.name, tail)]
-            }
-            if truncated {
-                return [upstreamFailure(spec.name, "\(spec.name) 还有账号未读取")]
-            }
-            return []
-        }
-        var readings = await usage(spec: spec, secret: secret, accounts: accounts, force: force)
-        if let tail {
-            readings.append(upstreamFailure(spec.name, tail))
-        } else if truncated {
-            readings.append(upstreamFailure(spec.name, "\(spec.name) 还有账号未读取"))
-        }
-        return readings
+    private static func isSuccess(_ root: [String: Any]) -> Bool {
+        root["code"] == nil || JSONValue.exactInt(root["code"]) == 0
     }
 
-    static func parsePage(_ data: Data) throws -> Page {
+    static func parsePage(_ data: Data) throws -> UpstreamPage<Account> {
         let root = try JSONValue.object(from: data)
-        if let code = JSONValue.int(root["code"]), code != 0 {
-            throw ParseError.malformed
-        }
-        let envelope = root["data"] as? [String: Any] ?? [:]
-        let items = envelope["items"] as? [[String: Any]] ?? []
-        let accounts = items.compactMap(account(from:))
-        return Page(
-            accounts: accounts,
-            total: JSONValue.int(envelope["total"]) ?? items.count,
-            rawCount: items.count
-        )
+        guard isSuccess(root) else { throw ParseError.malformed }
+        return try UpstreamPage(root["data"], decode: account(id:from:))
     }
 
     static func readings(accounts: [Account], usage data: Data, source: String) -> [AccountReading] {
         guard
             let root = try? JSONValue.object(from: data),
-            JSONValue.int(root["code"]) ?? 0 == 0,
+            isSuccess(root),
             let envelope = root["data"] as? [String: Any]
         else {
             return accounts.map { account in
@@ -590,7 +529,8 @@ enum Sub2APICodex {
         spec: UpstreamSpec,
         secret: String,
         accounts: [Account],
-        force: Bool
+        force: Bool,
+        post: Post
     ) async -> [AccountReading] {
         guard let url = UpstreamHTTP.endpoint(spec.baseURL, "/api/v1/admin/accounts/usage/batch") else {
             return usageFailures(accounts, spec: spec, message: "\(spec.name) 地址无法解析")
@@ -607,7 +547,7 @@ enum Sub2APICodex {
         let status: Int
         let data: Data
         do {
-            (status, data) = try await HTTP.post(url, headers: headers, body: body)
+            (status, data) = try await post(url, headers, body)
         } catch {
             return usageFailures(accounts, spec: spec, message: "\(spec.name) 用量读取失败")
         }
@@ -646,9 +586,8 @@ enum Sub2APICodex {
         }
     }
 
-    private static func account(from item: [String: Any]) -> Account? {
-        guard let id = JSONValue.int(item["id"]) else { return nil }
-        if let parent = item["parent_account_id"], !(parent is NSNull), JSONValue.int(parent) != nil {
+    private static func account(id: Int, from item: [String: Any]) -> Account? {
+        if JSONValue.exactInt(item["parent_account_id"]) != nil {
             return nil
         }
         if let platform = JSONValue.string(item["platform"]), platform != "openai" { return nil }
@@ -677,7 +616,7 @@ enum Sub2APICodex {
 
     private static func fiveHourMinutes(in extra: [String: Any]) -> Int? {
         guard extra.keys.contains("codex_5h_window_minutes") else { return nil }
-        return JSONValue.int(extra["codex_5h_window_minutes"]) ?? 0
+        return JSONValue.exactInt(extra["codex_5h_window_minutes"]) ?? 0
     }
 
     private static func snapshot(
@@ -764,87 +703,31 @@ enum Sub2APICodex {
 }
 
 enum NewAPICodex {
-    struct Channel {
+    struct Channel: Identifiable {
         var id: Int
         var name: String?
     }
 
-    struct Page {
-        var channels: [Channel]
-        var total: Int
-        var rawCount: Int
-    }
-
-    static func fetch(spec: UpstreamSpec, secret: String) async -> [AccountReading] {
+    static func fetch(
+        spec: UpstreamSpec, secret: String,
+        get: @escaping UpstreamPagination.Get = HTTP.get
+    ) async -> [AccountReading] {
         guard let userID = spec.userID else {
             return [upstreamFailure(spec.name, "\(spec.name) 缺少 userID")]
         }
-        var page = 1
-        var channels: [Channel] = []
-        var tail: String?
-        var truncated = false
-        while page <= 20 {
-            guard let url = UpstreamHTTP.endpoint(
-                spec.baseURL,
-                "/api/channel/?p=\(page)&page_size=100&type=57"
-            ) else {
-                tail = "\(spec.name) 地址无法解析"
-                break
-            }
-            let status: Int
-            let data: Data
-            do {
-                (status, data) = try await HTTP.get(url, headers: authHeaders(secret, userID: userID))
-            } catch {
-                tail = "\(spec.name) 用量读取失败"
-                break
-            }
-            guard status == 200 else {
-                tail = UpstreamHTTP.message(status: status, name: spec.name)
-                break
-            }
-            guard let parsed = try? parsePage(data) else {
-                tail = "\(spec.name) 渠道列表无法解析"
-                break
-            }
-            channels.append(contentsOf: parsed.channels)
-            let more = parsed.rawCount == 100 && page * 100 < parsed.total
-            if more, page < 20 {
-                page += 1
-                continue
-            }
-            truncated = more && page == 20
-            break
+        return await UpstreamPagination.fetch(
+            spec: spec, headers: authHeaders(secret, userID: userID), listName: "渠道",
+            path: { "/api/channel/?p=\($0)&page_size=\($1)&type=57" },
+            get: get, parse: parsePage
+        ) { channels in
+            await usageReadings(spec: spec, secret: secret, userID: userID, channels: channels, get: get)
         }
-        if channels.isEmpty {
-            if let tail {
-                return [upstreamFailure(spec.name, tail)]
-            }
-            if truncated {
-                return [upstreamFailure(spec.name, "\(spec.name) 还有账号未读取")]
-            }
-            return []
-        }
-        var readings = await usageReadings(spec: spec, secret: secret, userID: userID, channels: channels)
-        if let tail {
-            readings.append(upstreamFailure(spec.name, tail))
-        } else if truncated {
-            readings.append(upstreamFailure(spec.name, "\(spec.name) 还有账号未读取"))
-        }
-        return readings
     }
 
-    static func parsePage(_ data: Data) throws -> Page {
+    static func parsePage(_ data: Data) throws -> UpstreamPage<Channel> {
         let root = try JSONValue.object(from: data)
-        if (root["success"] as? Bool) == false { throw ParseError.malformed }
-        let envelope = root["data"] as? [String: Any] ?? [:]
-        let items = envelope["items"] as? [[String: Any]] ?? []
-        let channels = items.compactMap(channel(from:))
-        return Page(
-            channels: channels,
-            total: JSONValue.int(envelope["total"]) ?? items.count,
-            rawCount: items.count
-        )
+        if let success = root["success"], success as? Bool != true { throw ParseError.malformed }
+        return try UpstreamPage(root["data"], decode: channel(id:from:))
     }
 
     static func reading(channel: Channel, body: Data, source: String) -> AccountReading {
@@ -889,26 +772,27 @@ enum NewAPICodex {
         spec: UpstreamSpec,
         secret: String,
         userID: String,
-        channels: [Channel]
+        channels: [Channel],
+        get: @escaping UpstreamPagination.Get
     ) async -> [AccountReading] {
         await withTaskGroup(of: AccountReading.self) { group in
             var index = 0
             let width = min(6, channels.count)
-            while index < width {
+            while index < width && !Task.isCancelled {
                 let channel = channels[index]
                 index += 1
                 group.addTask {
-                    await usage(spec: spec, secret: secret, userID: userID, channel: channel)
+                    await usage(spec: spec, secret: secret, userID: userID, channel: channel, get: get)
                 }
             }
             var readings: [AccountReading] = []
             while let reading = await group.next() {
                 readings.append(reading)
-                if index < channels.count {
+                if index < channels.count && !Task.isCancelled {
                     let channel = channels[index]
                     index += 1
                     group.addTask {
-                        await usage(spec: spec, secret: secret, userID: userID, channel: channel)
+                        await usage(spec: spec, secret: secret, userID: userID, channel: channel, get: get)
                     }
                 }
             }
@@ -916,12 +800,14 @@ enum NewAPICodex {
         }
     }
 
-    private static func usage(spec: UpstreamSpec, secret: String, userID: String, channel: Channel) async -> AccountReading {
+    private static func usage(
+        spec: UpstreamSpec, secret: String, userID: String, channel: Channel, get: UpstreamPagination.Get
+    ) async -> AccountReading {
         guard let url = UpstreamHTTP.endpoint(spec.baseURL, "/api/channel/\(channel.id)/codex/usage") else {
             return upstreamFailure(spec.name, "\(spec.name) 地址无法解析")
         }
         do {
-            let (status, data) = try await HTTP.get(url, headers: authHeaders(secret, userID: userID))
+            let (status, data) = try await get(url, authHeaders(secret, userID: userID))
             guard status == 200 else {
                 return AccountReading(
                     snapshot: failed(
@@ -953,10 +839,9 @@ enum NewAPICodex {
         }
     }
 
-    private static func channel(from item: [String: Any]) -> Channel? {
-        guard let id = JSONValue.int(item["id"]) else { return nil }
-        if let type = JSONValue.int(item["type"]), type != 57 { return nil }
-        if let status = JSONValue.int(item["status"]), status != 1 { return nil }
+    private static func channel(id: Int, from item: [String: Any]) -> Channel? {
+        if let type = JSONValue.exactInt(item["type"]), type != 57 { return nil }
+        if let status = JSONValue.exactInt(item["status"]), status != 1 { return nil }
         return Channel(id: id, name: displayLabel(JSONValue.string(item["name"])))
     }
 
@@ -1088,7 +973,7 @@ private func displayLabel(_ text: String?) -> String? {
     return text
 }
 
-private func upstreamFailure(_ name: String, _ message: String) -> AccountReading {
+func upstreamFailure(_ name: String, _ message: String) -> AccountReading {
     AccountReading(
         snapshot: failed("upstream-\(name)", name, name, plan: nil, .http(-1, message)),
         accountID: nil,

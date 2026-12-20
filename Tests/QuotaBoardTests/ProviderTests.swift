@@ -219,8 +219,8 @@ import Testing
        "credentials":{"chatgpt_account_id":"acct-a"}}
     ]}}
     """.utf8))
-    #expect(listed.accounts.count == 1 && listed.accounts[0].accountID == "acct-a", "sub2api skips shadow")
-    let usageReadings = Sub2APICodex.readings(accounts: listed.accounts, usage: Data("""
+    #expect(listed.items.count == 1 && listed.items[0].accountID == "acct-a", "sub2api skips shadow")
+    let usageReadings = Sub2APICodex.readings(accounts: listed.items, usage: Data("""
     {"code":0,"data":{"usage":{"7":{"five_hour":{"utilization":12,"resets_at":"2026-10-03T18:00:00Z"},"seven_day":{"utilization":40,"resets_at":"2026-10-09T00:00:00Z"}}},"errors":{}}}
     """.utf8), source: "sub2api")
     #expect(usageReadings[0].snapshot.windows.map(\.label) == ["5 小时", "每周"], "sub2api windows")
@@ -239,7 +239,7 @@ import Testing
        "extra":{"codex_5h_window_minutes":300}}
     ]}}
     """.utf8))
-    let proUsage = Sub2APICodex.readings(accounts: proListed.accounts, usage: Data("""
+    let proUsage = Sub2APICodex.readings(accounts: proListed.items, usage: Data("""
     {"code":0,"data":{"usage":{
       "9":{"five_hour":{"utilization":12,"resets_at":"2026-10-03T18:00:00Z"},"seven_day":{"utilization":4,"resets_at":"2026-10-09T00:00:00Z"}},
       "10":{"five_hour":{"utilization":8,"resets_at":"2026-10-03T18:00:00Z"},"seven_day":{"utilization":20,"resets_at":"2026-10-09T00:00:00Z"}},
@@ -261,8 +261,8 @@ import Testing
     let channels = try NewAPICodex.parsePage(Data("""
     {"success":true,"data":{"total":1,"items":[{"id":3,"name":"desk","type":57,"status":1,"key":"secret-key"}]}}
     """.utf8))
-    #expect(channels.channels.count == 1 && channels.channels[0].name == "desk", "new-api channel")
-    let wham = NewAPICodex.reading(channel: channels.channels[0], body: Data("""
+    #expect(channels.items.count == 1 && channels.items[0].name == "desk", "new-api channel")
+    let wham = NewAPICodex.reading(channel: channels.items[0], body: Data("""
     {"success":true,"data":{"plan_type":"pro","user_id":"user-a","email":"same@example.com","rate_limit":{"primary_window":{"used_percent":9,"limit_window_seconds":604800,"reset_at":1791599736}}}}
     """.utf8), source: "new-api")
     #expect(wham.userID == "user-a" && wham.snapshot.dumpLine.contains("same@") == false, "new-api identity hidden")

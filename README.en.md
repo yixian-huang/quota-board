@@ -55,7 +55,7 @@ The screen has two pages. Quota can switch between a list and a chart. A list ca
 
 Configuration lives in `~/.quota-board/upstreams.json`. The sample in the repo is `upstreams.example.json`. `QUOTA_BOARD_UPSTREAMS` can point at another file.
 
-`baseURL` is the site root. `kind` is `sub2api`, `new-api`, or `cpa`. `new-api` requires `userID`. The Keychain service defaults to `quota-board`; set `keychainService` to use another one.
+`baseURL` is the site root. It can include a path prefix but must omit the query and fragment. `kind` is `sub2api`, `new-api`, or `cpa`. `new-api` requires `userID`. The Keychain service defaults to `quota-board`. Set `keychainService` to use another one.
 
 Admin credentials go in the Keychain, not in the config file. These commands prompt for the password:
 
@@ -66,6 +66,8 @@ security add-generic-password -U -s quota-board -a cpa -w
 ```
 
 sub2api uses an admin API key in the `x-api-key` header. An admin JWT still in the Keychain is sent as `Authorization: Bearer`. The app sends only one of the two. new-api uses an admin access token, and CPA a management key. The app requests the account list and usage only.
+
+Each refresh requests up to 20 pages of 100 entries per sub2api or new-api gateway. If a page repeats, a later request fails, or more entries remain at the limit, the board shows available readings and marks cached readings for missing accounts as stale.
 
 One subscription that shows up both locally and on these gateways becomes one card. A local login or a new-api reading wins over sub2api, then CPA.
 
