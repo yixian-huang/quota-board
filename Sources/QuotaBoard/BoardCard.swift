@@ -5,7 +5,6 @@ struct AccountCard: View {
     var snapshot: ProviderSnapshot
     var now: Date
     @Environment(\.boardPalette) private var palette
-    @Environment(\.boardMeasuring) private var measuring
 
     private var key: String { snapshot.billingIdentity }
 
@@ -58,7 +57,7 @@ struct AccountCard: View {
             KeyCap(more: true, help: "更多", role: .flat, down: session.float == .card(key)) {
                 session.toggleCardMenu(key)
             }
-            .boardAnchor(enabled: !measuring, "card-\(key)")
+            .boardAnchor("card-\(key)")
             Spacer(minLength: 8)
             if let tightest = snapshot.tightest {
                 Readout(
@@ -173,7 +172,6 @@ private struct NameEditor: View {
     var key: String
     @FocusState private var focused: Bool
     @Environment(\.boardPalette) private var palette
-    @Environment(\.boardMeasuring) private var measuring
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -197,7 +195,7 @@ private struct NameEditor: View {
                 SignalRow(kind: .error, text: nameError)
             }
         }
-        .onAppear { if !measuring { focused = true } }
+        .onAppear { focused = true }
     }
 }
 

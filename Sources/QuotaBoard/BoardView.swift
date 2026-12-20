@@ -22,58 +22,9 @@ private struct Measures: Equatable {
     var body: CGFloat = 0
 }
 
-private final class ProbeCache: @unchecked Sendable {
-    var value: CGFloat = -1
-}
-
-private struct MeasureHeight: Layout, @unchecked Sendable {
-    var cache: ProbeCache
-    var onChange: (CGFloat) -> Void
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.width ?? 0
-        guard width > 300, let child = subviews.first else {
-            return CGSize(width: width, height: 0)
-        }
-        // Nil height asks for the list's own height. The scroll view's proposal
-        // is the viewport, which is what locked the panel at its first guess.
-        let measured = child.sizeThatFits(ProposedViewSize(width: width, height: nil))
-        let next = measured.height.rounded()
-        if next > 1, abs(self.cache.value - next) > 0.5 {
-            self.cache.value = next
-            let report = onChange
-            DispatchQueue.main.async { report(next) }
-        }
-        return CGSize(width: width, height: max(measured.height, 0))
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        subviews.first?.place(
-            at: bounds.origin,
-            anchor: .topLeading,
-            proposal: ProposedViewSize(width: bounds.width, height: nil)
-        )
-    }
-}
-
-private struct BoardMeasuringKey: EnvironmentKey {
-    static let defaultValue = false
-}
-
-extension EnvironmentValues {
-    var boardMeasuring: Bool {
-        get { self[BoardMeasuringKey.self] }
-        set { self[BoardMeasuringKey.self] = newValue }
-    }
-}
-
 extension View {
-    @ViewBuilder func boardAnchor(enabled: Bool, _ id: String) -> some View {
-        if enabled {
-            anchorPreference(key: AnchorMapKey.self, value: .bounds) { [id: $0] }
-        } else {
-            self
-        }
+    func boardAnchor(_ id: String) -> some View {
+        anchorPreference(key: AnchorMapKey.self, value: .bounds) { [id: $0] }
     }
 }
 
@@ -89,7 +40,6 @@ struct BoardView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var heights = Measures()
-    @State private var bodyProbe = ProbeCache()
 
     private var palette: BoardPalette { BoardPalette.make(dark: colorScheme == .dark) }
 
@@ -178,7 +128,7 @@ struct BoardView: View {
             KeyCap(look: session.theme, help: "外观：\(session.theme.title)", role: .icon, down: session.float == .look) {
                 session.toggleLook()
             }
-            .anchorPreference(key: AnchorMapKey.self, value: .bounds) { ["look": $0] }
+            .boardAnchor("look")
             KeyCap(
                 icon: .refresh,
                 help: "刷新",
@@ -227,7 +177,7 @@ struct BoardView: View {
                 ) {
                     session.toggleSort()
                 }
-                .anchorPreference(key: AnchorMapKey.self, value: .bounds) { ["sort": $0] }
+                .boardAnchor("sort")
             }
         }
         .frame(height: 24)
@@ -244,6 +194,12 @@ struct BoardView: View {
             }
             ScrollView {
                 screenBody(now: now)
+                    // Measure the content at its natural height, independent of
+                    // the current viewport, so the panel can grow and shrink.
+                    .fixedSize(horizontal: false, vertical: true)
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
+                        rememberBody(height)
+                    }
                     .background(GeometryReader { proxy in
                         Color.clear.preference(
                             key: ScrollOffsetKey.self,
@@ -252,15 +208,6 @@ struct BoardView: View {
                     })
             }
             .frame(height: scrollHeight)
-        }
-        .background {
-            MeasureHeight(cache: bodyProbe, onChange: rememberBody) {
-                screenBody(now: now)
-                    .environment(\.boardMeasuring, true)
-            }
-            .hidden()
-            .accessibilityHidden(true)
-            .allowsHitTesting(false)
         }
         .background { screenFill }
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))

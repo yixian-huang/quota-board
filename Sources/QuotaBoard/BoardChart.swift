@@ -100,7 +100,6 @@ private struct StripColumn: View {
     var band: CGFloat
     var now: Date
     @Environment(\.boardPalette) private var palette
-    @Environment(\.boardMeasuring) private var measuring
     @Environment(\.isFocused) private var focused
     @State private var hovered = false
 
@@ -152,10 +151,10 @@ private struct StripColumn: View {
         }
         .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
-        .focusable(!measuring)
+        .focusable()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityText(best: best, worth: worth))
-        .boardAnchor(enabled: !measuring, "tip-\(tipID)")
+        .boardAnchor("tip-\(tipID)")
         .onHover { inside in
             hovered = inside
             if inside { showTip(best: best, worth: worth) } else if !focused { session.hideTip(id: tipID) }
@@ -259,7 +258,6 @@ private struct TimelineLane: View {
     var snapshot: ProviderSnapshot
     var now: Date
     @Environment(\.boardPalette) private var palette
-    @Environment(\.boardMeasuring) private var measuring
     @Environment(\.isFocused) private var focused
     @State private var hovered = false
 
@@ -286,10 +284,10 @@ private struct TimelineLane: View {
         .frame(height: 20)
         .background(hovered || focused ? palette.sLine : .clear, in: RoundedRectangle(cornerRadius: 3))
         .contentShape(Rectangle())
-        .focusable(!measuring)
+        .focusable()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityText)
-        .boardAnchor(enabled: !measuring, "tip-\(tipID)")
+        .boardAnchor("tip-\(tipID)")
         .onHover { inside in
             hovered = inside
             if inside { showTip() } else if !focused { session.hideTip(id: tipID) }
