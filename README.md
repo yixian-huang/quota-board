@@ -25,7 +25,13 @@ export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 export PATH="$DEVELOPER_DIR/Toolchains/XcodeDefault.xctoolchain/usr/bin:$PATH"
 ```
 
-`swift test` 跑完整测试：解析、去重、排序、电平、剩余价值、重置预告文档、刷新时机和缓存，不访问网络。`--self-test` 只检查编好的程序本身：图标找得到，读数能解析，缓存能编码；打包脚本在 `.app` 里跑它。两者都不打开菜单栏。`--dump` 在终端打一次读数。最后一条命令让程序留在菜单栏里。
+`swift test` 跑完整测试：解析、去重、排序、电平、剩余价值、重置预告文档、刷新时机和缓存，不访问网络。`--self-test` 只检查编好的程序本身：图标找得到，读数能解析，缓存能编码，本机快照能安全往返。打包脚本在 `.app` 里跑它。两者都不打开菜单栏。`--dump` 在终端打一次读数。最后一条命令让程序留在菜单栏里。
+
+### 供本机工具读取
+
+菜单栏程序运行时，执行 `QuotaBoard --snapshot`，标准输出是一行 JSON。它从正在运行的程序读取当前可见卡片，不访问上游、钥匙串或缓存文件。程序未运行、超时或数据无效时退出码为 1，标准输出为空。连接通过用户私有临时目录中的 Unix 套接字，双方核对用户 ID。
+
+`version` 为 1，`asOf` 是最近一次整轮刷新结束的时间，首次加载时可以缺省。`refreshing` 为真时可能包含这轮已更新的部分读数。每张 `cards[]` 提供 `provider`、本次运行内稳定的随机 `sessionID`、`stale`、`failed` 和 `windows`。窗口给出 `kind`、`usedPercent`、`remainingPercent` 和可选的 `resetsAt`，日期格式为 ISO 8601。自动派活前先检查刷新和失效标记。不会导出账号名、邮箱、原始标识、错误正文、账单或登录信息。
 
 读数失败的原因写进系统日志：请求的方法、主机、路径和状态码，以及哪张卡、为什么失败。响应体等细节默认被系统日志隐去。加 `--verbose` 时同一份诊断连同细节打到 stderr，例如 `swift run --disable-sandbox QuotaBoard --dump --verbose`。程序在后台跑着时用下面的命令看：
 

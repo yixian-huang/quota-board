@@ -25,7 +25,13 @@ export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 export PATH="$DEVELOPER_DIR/Toolchains/XcodeDefault.xctoolchain/usr/bin:$PATH"
 ```
 
-`swift test` runs the full suite: parsing, de-duplication, sorting, meters, remaining value, reset-feed documents, refresh timing and the cache. It does not use the network. `--self-test` checks only the built program: icons are found, a reading parses, and the cache encodes. The packaging script runs it inside the app. Neither opens the menu bar. `--dump` prints one reading in the terminal. The last command leaves the app in the menu bar.
+`swift test` runs the full suite: parsing, de-duplication, sorting, meters, remaining value, reset-feed documents, refresh timing and the cache. It does not use the network. `--self-test` checks only the built program: icons are found, a reading parses, the cache encodes, and local snapshots round-trip. The packaging script runs it inside the app. Neither opens the menu bar. `--dump` prints one reading in the terminal. The last command leaves the app in the menu bar.
+
+### Read from local tools
+
+While the menu-bar app is running, `QuotaBoard --snapshot` prints one JSON line with the visible cards held in memory. It makes no upstream, Keychain or cache requests. If the app is offline, the read times out or the reply is invalid, the command exits with status 1 and empty stdout. A Unix socket in the user's private temporary directory checks the user ID on both ends.
+
+`version` is 1. The optional `asOf` is the time the last refresh finished. When `refreshing` is true, some cards may already have updated. Each entry in `cards` includes `provider`, a random `sessionID` stable for this app session, `stale`, `failed` and `windows`. Check those flags before dispatching work. Each window includes `kind`, `usedPercent`, `remainingPercent` and an optional `resetsAt`. Dates use ISO 8601. Account names, email addresses, raw IDs, diagnostic text, billing data and credentials are omitted.
 
 Why a reading failed goes to the unified log: the request's method, host, path and status, and which card failed and why. The log hides details such as response bodies by default. With `--verbose` the same diagnostics, details included, also go to stderr, for example `swift run --disable-sandbox QuotaBoard --dump --verbose`. While the app runs in the background, watch them with:
 

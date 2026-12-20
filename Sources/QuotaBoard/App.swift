@@ -10,6 +10,16 @@ enum Entry {
         if CommandLine.arguments.contains("--self-test") {
             exit(Int32(SelfTest.run()))
         }
+        if CommandLine.arguments.contains("--snapshot") {
+            do {
+                let data = try LocalSnapshotServer.read().encoded()
+                FileHandle.standardOutput.write(data + Data([10]))
+                exit(0)
+            } catch {
+                FileHandle.standardError.write(Data("Quota Board 本机快照不可用，请确认菜单栏程序正在运行。\n".utf8))
+                exit(1)
+            }
+        }
         if CommandLine.arguments.contains("--dump") {
             Task {
                 let listed = AccountStore.load().apply(await QuotaService.fetchAll()).visible
@@ -277,6 +287,7 @@ final class QuotaStore {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let store = QuotaStore()
+    private var snapshotServer: LocalSnapshotServer?
     private var statusItem: NSStatusItem?
     private var client: ClientPanel?
     private let summonKey = SummonKey()
@@ -323,10 +334,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        snapshotServer?.stop()
+    }
+
     private func bootAfterStatusItemReady() {
         let session = BoardSession(store: store)
         self.session = session
+        do {
+            snapshotServer = try LocalSnapshotServer()
+        } catch {
+            Log.app.notice("Local snapshot service unavailable")
+        }
         store.onChange = { [weak self] in
+            if let store = self?.store {
+                self?.snapshotServer?.publish(store.snapshots, asOf: store.lastUpdated, refreshing: store.isRefreshing)
+            }
             self?.renderTitle()
             self?.session?.syncFromStore()
             self?.reminders.consider(self?.store.snapshots ?? [])
