@@ -43,7 +43,8 @@ final class BoardSession: ObservableObject {
     @Published var theme: PanelTheme = .system
     @Published var fees = FeeTable()
     @Published var feed = FeedSnapshot()
-    @Published var editingKey: String?
+    @Published private(set) var editingKey: String?
+    private var billingPosition: Int?
     @Published var namingKey: String?
     @Published var draftDate = Date()
     @Published var draftName = ""
@@ -216,13 +217,26 @@ final class BoardSession: ObservableObject {
         NSApplication.shared.terminate(nil)
     }
 
+    /// Refresh the readings while keeping the date field where the user opened
+    /// it. Closing the editor immediately reveals the current store ordering.
+    var listSnapshots: [ProviderSnapshot] {
+        guard let key = editingKey, let position = billingPosition,
+              let current = snapshots.firstIndex(where: { $0.billingIdentity == key }),
+              current != position else { return snapshots }
+        var ordered = snapshots
+        let card = ordered.remove(at: current)
+        ordered.insert(card, at: min(position, ordered.count))
+        return ordered
+    }
+
     func beginBilling(_ key: String) {
         float = nil
+        billingPosition = snapshots.firstIndex { $0.billingIdentity == key }
         editingKey = key
         namingKey = nil
         editError = nil
         nameError = nil
-        if let billing = snapshots.first(where: { $0.billingIdentity == key })?.billing {
+        if let billingPosition, let billing = snapshots[billingPosition].billing {
             draftDate = BillingCalendar.next(anchor: billing.at, renews: billing.renews)
         } else {
             draftDate = Date()

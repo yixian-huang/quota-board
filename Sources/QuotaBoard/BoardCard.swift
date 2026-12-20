@@ -215,6 +215,7 @@ private struct BillingEditor: View {
                     .datePickerStyle(.field)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 KeyCap(title: "保存", role: .commit) { session.saveBilling(snapshot.billingIdentity) }
+                    .boardAnchor("billing-save")
                 if snapshot.billing?.manual == true {
                     KeyCap(title: "清除", role: .soft) { session.clearBilling(snapshot.billingIdentity) }
                 }

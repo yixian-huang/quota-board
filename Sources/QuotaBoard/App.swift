@@ -108,7 +108,7 @@ final class QuotaStore {
         publish()
     }
 
-    private func integrateCodex(_ snapshots: [ProviderSnapshot], baseline: [ProviderSnapshot]) {
+    func integrateCodex(_ snapshots: [ProviderSnapshot], baseline: [ProviderSnapshot]) {
         let kept = fetched.filter { !QuotaStore.isCodexBatch($0) }
         fetched = mergeSnapshots(previous: baseline, fresh: kept + snapshots)
         overlay()

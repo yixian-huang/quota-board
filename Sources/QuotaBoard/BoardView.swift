@@ -10,7 +10,7 @@ enum BoardMetrics {
     static let chrome: CGFloat = 108
 }
 
-private struct AnchorMapKey: PreferenceKey {
+struct AnchorMapKey: PreferenceKey {
     static let defaultValue: [String: Anchor<CGRect>] = [:]
     static func reduce(value: inout [String: Anchor<CGRect>], nextValue: () -> [String: Anchor<CGRect>]) {
         value.merge(nextValue(), uniquingKeysWith: { $1 })

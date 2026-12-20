@@ -7,28 +7,33 @@ struct ListBody: View {
 
     private var columnCount: Int { session.snapshots.count > 1 ? 2 : 1 }
 
-    private var rows: [[ProviderSnapshot]] {
-        guard columnCount == 2 else { return session.snapshots.map { [$0] } }
-        var built: [[ProviderSnapshot]] = []
-        var index = 0
-        while index < session.snapshots.count {
-            let end = min(index + 2, session.snapshots.count)
-            built.append(Array(session.snapshots[index..<end]))
-            index = end
+    private struct Row: Identifiable {
+        enum ID: Hashable { case position(Int), editor }
+        let id: ID
+        let cards: [ProviderSnapshot]
+    }
+
+    private var rows: [Row] {
+        // Keep the native date field alive across a shorter list or a new
+        // display ID. A partly typed date still lives in the control itself.
+        let snapshots = session.listSnapshots
+        return stride(from: 0, to: snapshots.count, by: columnCount).map { index in
+            let cards = Array(snapshots[index..<min(index + columnCount, snapshots.count)])
+            let editing = cards.contains { $0.billingIdentity == session.editingKey }
+            return Row(id: editing ? .editor : .position(index), cards: cards)
         }
-        return built
     }
 
     var body: some View {
         VStack(spacing: 0) {
             if !session.snapshots.isEmpty {
                 VStack(spacing: 12) {
-                    ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                    ForEach(rows) { row in
                         HStack(alignment: .top, spacing: 12) {
-                            ForEach(row) { snapshot in
+                            ForEach(row.cards, id: \.billingIdentity) { snapshot in
                                 accountTile(snapshot, now: now)
                             }
-                            if row.count < columnCount {
+                            if row.cards.count < columnCount {
                                 Color.clear.frame(maxWidth: .infinity)
                             }
                         }
